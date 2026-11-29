@@ -1,10 +1,11 @@
 //! Interface graphique (egui / eframe). Branche sur le meme coeur que la logique
 //! metier : catalogue, detection, application et restauration restent inchanges.
 
-use crate::model::{Category, Tweak, TweakState};
+use crate::model::{Action, Category, Tweak, TweakState};
 use crate::{backup, registry, tasks, tweaks};
 use eframe::egui;
 use egui::Color32;
+use std::collections::HashMap;
 
 const ORANGE: Color32 = Color32::from_rgb(210, 170, 60);
 
@@ -27,6 +28,8 @@ pub struct QuietusApp {
     restore_open: bool,
     /// Liste des sessions de sauvegarde disponibles.
     backups_list: Vec<backup::BackupEntry>,
+    /// Alertes sur des fichiers `backup-*.json` corrompus ou refuses.
+    backup_warnings: Vec<String>,
     /// Index de la session selectionnee dans `backups_list`.
     selected_backup: usize,
 }
@@ -54,15 +57,20 @@ impl QuietusApp {
             create_restore_point: true,
             restore_open: false,
             backups_list: Vec::new(),
+            backup_warnings: Vec::new(),
             selected_backup: 0,
         }
     }
 
-    fn refresh(&mut self) {
+    fn refresh_states(&mut self) {
         let states = tweaks::task_states();
         for r in &mut self.rows {
             r.state = tweaks::detect(&r.tweak, &states);
         }
+    }
+
+    fn refresh(&mut self) {
+        self.refresh_states();
         self.status = "Etats actualises.".into();
     }
 
@@ -86,8 +94,44 @@ impl QuietusApp {
             .unwrap_or(id)
     }
 
+    fn capture_selected_backups(
+        &self,
+        selected_indices: &[usize],
+    ) -> Result<Vec<backup::TweakBackup>, String> {
+        let needs_tasks = selected_indices
+            .iter()
+            .any(|&i| matches!(self.rows[i].tweak.action, Action::ScheduledTasks(_)));
+        let task_states = if needs_tasks {
+            tweaks::task_states()
+        } else {
+            HashMap::new()
+        };
+
+        let mut backups = Vec::with_capacity(selected_indices.len());
+        for &i in selected_indices {
+            let tweak = &self.rows[i].tweak;
+            match backup::capture_with_task_states(tweak, &task_states) {
+                Ok(b) => backups.push(b),
+                Err(e) => {
+                    return Err(format!(
+                        "Sauvegarde impossible pour {} : {e}. Aucune modification appliquee.",
+                        tweak.id
+                    ));
+                }
+            }
+        }
+        Ok(backups)
+    }
+
     fn apply_selected(&mut self) {
-        if self.selected_count() == 0 {
+        let selected_indices: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.selected)
+            .map(|(i, _)| i)
+            .collect();
+        if selected_indices.is_empty() {
             self.status = "Rien de selectionne.".into();
             return;
         }
@@ -100,60 +144,101 @@ impl QuietusApp {
             }
         }
 
-        let mut backups = Vec::new();
-        let mut applied = Vec::new();
-        let mut reboot = false;
-        for i in 0..self.rows.len() {
-            if !self.rows[i].selected {
-                continue;
-            }
-            match backup::capture(&self.rows[i].tweak) {
-                Ok(b) => backups.push(b),
-                Err(e) => {
-                    self.status =
-                        format!("Sauvegarde impossible pour {} : {e}", self.rows[i].tweak.id);
-                    return;
-                }
-            }
-            if let Err(e) = tweaks::apply(&self.rows[i].tweak) {
-                self.status = format!("Echec sur {} (droits admin ?) : {e}", self.rows[i].tweak.id);
+        // 1. Capture complete de tous les reglages selectionnes avant toute modification.
+        let backups = match self.capture_selected_backups(&selected_indices) {
+            Ok(b) => b,
+            Err(msg) => {
+                self.status = msg;
                 return;
             }
-            reboot |= self.rows[i].tweak.requires_reboot;
-            applied.push(i);
-        }
-        let count = applied.len();
-        // Re-detection groupee : un seul appel PowerShell pour toutes les taches.
-        let states = tweaks::task_states();
-        for &i in &applied {
-            self.rows[i].state = tweaks::detect(&self.rows[i].tweak, &states);
-            self.rows[i].selected = false;
-        }
-        match backup::save_session(backups) {
-            Ok(path) => {
+        };
+
+        // 2. Ecriture atomique de la sauvegarde sur disque AVANT le premier changement systeme.
+        let backup_path = match backup::save_session(backups.clone()) {
+            Ok(path) => path,
+            Err(e) => {
+                self.status = format!(
+                    "Ecriture de la sauvegarde impossible : {e}. Aucune modification appliquee."
+                );
+                return;
+            }
+        };
+
+        // 3. Application transactionnelle avec rollback immediat si une operation echoue.
+        let pairs: Vec<(&Tweak, &backup::TweakBackup)> = selected_indices
+            .iter()
+            .zip(&backups)
+            .map(|(&i, tb)| (&self.rows[i].tweak, tb))
+            .collect();
+        let outcome = tweaks::apply_batch(&pairs);
+
+        self.refresh_states();
+        match outcome {
+            tweaks::BatchApplyOutcome::AllApplied {
+                count,
+                requires_reboot,
+            } => {
+                for &i in &selected_indices {
+                    self.rows[i].selected = false;
+                }
                 self.status = format!(
                     "{count} reglage(s) applique(s). Sauvegarde : {}{}",
-                    path.display(),
-                    if reboot {
-                        "  -  redemarrage conseille."
+                    backup_path.display(),
+                    if requires_reboot {
+                        " - redemarrage conseille."
                     } else {
                         ""
                     }
                 );
             }
-            Err(e) => self.status = format!("Applique, mais sauvegarde non ecrite : {e}"),
+            tweaks::BatchApplyOutcome::FailedAndRolledBack {
+                failed_tweak_id,
+                error,
+                rollback,
+            } => {
+                if rollback.failed_ops.is_empty() {
+                    self.status = format!(
+                        "Echec sur {failed_tweak_id} ({error}). Rollback effectue : {} operation(s) restauree(s). Sauvegarde conservee : {}",
+                        rollback.restored_ops,
+                        backup_path.display()
+                    );
+                } else {
+                    self.status = format!(
+                        "Echec sur {failed_tweak_id} ({error}). Rollback partiel ({} restauree(s), {} echec(s) : {}). Sauvegarde : {}",
+                        rollback.restored_ops,
+                        rollback.failed_ops.len(),
+                        rollback.failed_ops.join("; "),
+                        backup_path.display()
+                    );
+                }
+            }
         }
     }
 
     fn open_restore_window(&mut self) {
         match backup::list_sessions() {
             Ok(list) => {
-                if list.is_empty() {
-                    self.status = "Aucune sauvegarde a restaurer.".into();
+                self.backup_warnings = list.warnings;
+                if list.entries.is_empty() {
+                    if self.backup_warnings.is_empty() {
+                        self.status = "Aucune sauvegarde a restaurer.".into();
+                    } else {
+                        self.status = format!(
+                            "Aucune sauvegarde valide ({} fichier(s) ignore(s) : {}).",
+                            self.backup_warnings.len(),
+                            self.backup_warnings.join(" | ")
+                        );
+                    }
                 } else {
-                    self.backups_list = list;
+                    self.backups_list = list.entries;
                     self.selected_backup = 0;
                     self.restore_open = true;
+                    if !self.backup_warnings.is_empty() {
+                        self.status = format!(
+                            "Attention : {} fichier(s) de sauvegarde corrompu(s) ou refuse(s).",
+                            self.backup_warnings.len()
+                        );
+                    }
                 }
             }
             Err(e) => self.status = format!("Lecture des sauvegardes impossible : {e}"),
@@ -172,7 +257,7 @@ impl QuietusApp {
                 Err(e) => errs.push(format!("{} ({e})", tb.tweak_id)),
             }
         }
-        self.refresh();
+        self.refresh_states();
         if errs.is_empty() {
             self.status = format!(
                 "Restauration ({}) : {ok} reglage(s) remis a leur etat anterieur.",
@@ -307,6 +392,25 @@ impl QuietusApp {
                             for tb in &entry.session.tweaks {
                                 let name = self.tweak_name_by_id(&tb.tweak_id);
                                 ui.label(format!("?  {} ({})", tb.tweak_id, name));
+                            }
+                        });
+                }
+
+                if !self.backup_warnings.is_empty() {
+                    ui.separator();
+                    ui.colored_label(
+                        ORANGE,
+                        format!(
+                            "{} fichier(s) de sauvegarde ignore(s) (corrompu ou refuse) :",
+                            self.backup_warnings.len()
+                        ),
+                    );
+                    egui::ScrollArea::vertical()
+                        .id_salt("backup_warnings_scroll")
+                        .max_height(80.0)
+                        .show(ui, |ui| {
+                            for w in &self.backup_warnings {
+                                ui.small(format!("- {w}"));
                             }
                         });
                 }

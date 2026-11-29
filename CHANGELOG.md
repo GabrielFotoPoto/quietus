@@ -2,6 +2,16 @@
 
 Toutes les modifications notables de **Quietus** sont documentees dans ce fichier.
 
+## [Unreleased]
+
+### Securite et fiabilite (Lot 1)
+- **Sauvegarde atomique avant modification et rollback partiel** : `apply_selected` capture desormais l'etat complet de tous les reglages selectionnes et ecrit la session JSON atomiquement (fichier temporaire dans le meme dossier + `sync_all` + renommage) avant toute modification systeme. En cas d'echec en cours de lot ou d'un reglage multi-operations, toutes les operations deja appliquees sont annulees en ordre inverse (LIFO) avec compte rendu detaille dans la barre de statut.
+- **Liste blanche catalogue a la restauration (`backup::restore`)** : verification stricte de chaque cle registre (ruche, sous-cle, nom de valeur) et tache planifiee par rapport au catalogue connu de Quietus avant toute ecriture, bloquant la restauration de cles arbitraires issues d'un fichier JSON modifie.
+- **Durcissement du chargement des sauvegardes** : filtrage strict `backup-*.json`, refus des liens symboliques (`symlink_metadata`), plafond de lecture a 1 Mio et remontee explicite des fichiers corrompus ou refuses dans l'interface au lieu de les ignorer silencieusement.
+- **Durcissement PowerShell (`tasks`)** : remplacement de la liste noire par une liste blanche ASCII stricte dans `validate_task_path` (longueur bornee, refus des guillemets Unicode U+2018-U+201B, wildcards, sequences `..` / `\\` et caracteres de controle) et retrait de `-ExecutionPolicy Bypass`.
+- **Fiabilisation du registre (`registry`)** : propagation des erreurs autres que `NotFound` dans `read` et `delete_value` (evite les faux etats `Enabled` et captures `existed: false` sur acces refuse), et preservation du type `REG_EXPAND_SZ` (`RegData::ExpandSz`) sans conversion en `REG_SZ`, avec retrocompatibilite totale des sauvegardes `Sz` existantes.
+- **Integration continue (`.github/workflows/ci.yml`)** : epinglage de toutes les GitHub Actions par leur SHA de commit complet, ajout du controle anti demi-cadratin (U+2013), verification du build `--release` sous Windows et ajout d'un job de compilation croisee `x86_64-pc-windows-gnu` sous Ubuntu.
+
 ## [0.5.0] - 2026-11-03
 
 ### Fonctionnalites (Lot 3)
