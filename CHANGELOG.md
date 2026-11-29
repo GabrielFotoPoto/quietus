@@ -36,7 +36,7 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 ## [0.5.0] - 2026-11-03
 
 ### Fonctionnalites (Lot 3)
-- Ajout d'une fenetre **? Restaurer une sauvegarde ?** permettant de choisir quelle session restaurer parmi l'historique `%LOCALAPPDATA%\Quietus\backups`, de visualiser les reglages contenus dans chaque sauvegarde et de supprimer d'anciens fichiers de sauvegarde.
+- Ajout d'une fenetre **"Restaurer une sauvegarde"** permettant de choisir quelle session restaurer parmi l'historique `%LOCALAPPDATA%\Quietus\backups`, de visualiser les reglages contenus dans chaque sauvegarde et de supprimer d'anciens fichiers de sauvegarde.
 - Ajout d'une option dans la fenetre de confirmation pour creer automatiquement un **point de restauration systeme Windows** (`Checkpoint-Computer`) avant d'appliquer les modifications.
 - Horodatage des fichiers de sauvegarde a la milliseconde (`backup-YYYYMMDD-HHMMSS-mmm.json`) pour eviter toute collision.
 
@@ -62,7 +62,7 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 
 ### Interface utilisateur
 - Regroupement des reglages par categorie dans des sections repliables.
-- Ajout des boutons ? Tout cocher ? et ? Tout decocher ? par categorie.
+- Ajout des boutons "Tout cocher" et "Tout decocher" par categorie.
 - Ajout d'une fenetre modale de confirmation recapitulative avant toute application.
 
 ## [0.3.1] - 2026-10-13

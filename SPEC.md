@@ -37,8 +37,8 @@ La detection d'etat, l'application et l'annulation en decoulent.
 - **v0.2** : interface graphique (egui / eframe).
 - **v0.3** : taches planifiees (CEIP, compatibilite, feedback) via les cmdlets
   `Get/Disable/Enable-ScheduledTask` (sortie non localisee).
-- **v0.4** : regroupement par categorie (sections repliables), ? tout cocher /
-  decocher ? par categorie, fenetre de confirmation recapitulative avant application.
+- **v0.4** : regroupement par categorie (sections repliables), "tout cocher /
+  decocher" par categorie, fenetre de confirmation recapitulative avant application.
 - **v0.4.1** : detection des taches planifiees regroupee en **un seul** appel
   PowerShell (au lieu d'un lancement de processus par tache), pour supprimer le
   micro-gel de l'interface a l'ouverture et au rafraichissement.
@@ -50,5 +50,5 @@ La detection d'etat, l'application et l'annulation en decoulent.
 
 ## Limites assumees
 
-Sur edition Pro, `AllowTelemetry` ne descend pas officiellement a ? Off ? ; la
+Sur edition Pro, `AllowTelemetry` ne descend pas officiellement a "Off" ; la
 desactivation du service DiagTrack complete la mesure. L'outil l'indique.

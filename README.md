@@ -36,7 +36,7 @@ l'utilisateur **choisir** ce qu'il desactive. Chaque modification est
 ## Principes
 
 - **Ne casse pas l'OS** : uniquement des reglages documentes et compris.
-- **Reversibilite** : sauvegarde automatique de l'etat anterieur (JSON local + point de restauration systeme Windows optionnel), fenetre **? Restaurer... ?** permettant de choisir quelle session restaurer.
+- **Reversibilite** : sauvegarde automatique de l'etat anterieur (JSON local + point de restauration systeme Windows optionnel), fenetre **"Restaurer..."** permettant de choisir quelle session restaurer.
 - **Transparence** : description + impact + niveau de risque pour chaque reglage.
 - **Consentement** : rien n'est applique sans action explicite de l'utilisateur.
 
@@ -128,7 +128,7 @@ cargo build --release --locked --target x86_64-pc-windows-gnu
 
 ## Avertissement
 
-Logiciel fourni ? tel quel ?, sans garantie. Il modifie des reglages systeme de
+Logiciel fourni "tel quel", sans garantie. Il modifie des reglages systeme de
 **votre propre machine**. Utilisez la fonction de restauration en cas de doute.
 
 ## Developpement (Vibe coding)
