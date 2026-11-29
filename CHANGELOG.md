@@ -4,6 +4,10 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 
 ## [Unreleased]
 
+## [0.6.0-rc1] - 2026-11-29
+
+> Pre-version (release candidate) destinee aux tests reels en VM Windows 11 avant la publication finale `0.6.0`.
+
 ### Catalogue Win11 23H2-25H2 et ergonomie UI (Lot 3)
 - **Modele et detection Windows (`model.rs`, `engine/detect.rs`, `worker.rs`)** :
   - Ajout de 3 nouvelles categories (`IaEtAssistants`, `RechercheEtWidgets`, `NavigateurEdge`), du type `Effect` (`Immediat`, `FermetureSession`, `Redemarrage`), de `BuildRange` / `Tweak::is_applicable`, des etats `TweakState::Partial` et `TweakState::NotApplicable`, et des remarques MCO.
