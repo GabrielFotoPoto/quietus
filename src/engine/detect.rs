@@ -162,7 +162,7 @@ mod tests {
         let empty_info = detect_windows_info(&reg);
         assert_eq!(empty_info, WindowsInfo::default());
         assert!(!empty_info.allow_telemetry_zero_supported());
-        assert_eq!(empty_info.summary_label(), "Edition Windows non detectee");
+        assert_eq!(empty_info.summary_label(), "Édition Windows non détectée");
 
         // Pro 24H2 build 26100
         set_win_ver(&reg, "Professional", "24H2", "26100");

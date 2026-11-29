@@ -58,13 +58,13 @@ impl Category {
 
     pub fn label(self) -> &'static str {
         match self {
-            Category::TelemetrieCoeur => "Telemetrie coeur",
+            Category::TelemetrieCoeur => "Télémétrie cœur",
             Category::IaEtAssistants => "IA & assistants",
             Category::RechercheEtWidgets => "Recherche & widgets",
             Category::NavigateurEdge => "Navigateur Edge",
             Category::RapportsEtRetours => "Rapports & retours",
-            Category::PubliciteEtPerso => "Publicite & personnalisation",
-            Category::ViePriveeUsage => "Vie privee d'usage",
+            Category::PubliciteEtPerso => "Publicité & personnalisation",
+            Category::ViePriveeUsage => "Vie privée d'usage",
             Category::Localisation => "Localisation",
         }
     }
@@ -80,8 +80,8 @@ pub enum Risk {
 impl Risk {
     pub fn label(self) -> &'static str {
         match self {
-            Risk::Sur => "Sur",
-            Risk::Modere => "Modere",
+            Risk::Sur => "Sûr",
+            Risk::Modere => "Modéré",
         }
     }
 }
@@ -98,9 +98,9 @@ pub enum Effect {
 impl Effect {
     pub fn label(self) -> &'static str {
         match self {
-            Effect::Immediat => "Immediat",
+            Effect::Immediat => "Immédiat",
             Effect::FermetureSession => "Fermeture de session",
-            Effect::Redemarrage => "Redemarrage",
+            Effect::Redemarrage => "Redémarrage",
         }
     }
 }
@@ -131,9 +131,9 @@ impl BuildRange {
     /// Libelle lisible de la portee Windows pour le panneau detail.
     pub fn label(self) -> String {
         match (self.min, self.max) {
-            (Some(min), Some(max)) => format!("Windows 11 builds {min} a {max}"),
+            (Some(min), Some(max)) => format!("Windows 11 builds {min} à {max}"),
             (Some(min), None) => format!("Windows 11 build {min} et suivantes"),
-            (None, Some(max)) => format!("Windows 11 jusqu'a la build {max}"),
+            (None, Some(max)) => format!("Windows 11 jusqu'à la build {max}"),
             (None, None) => "Toutes les versions de Windows 11".to_string(),
         }
     }
@@ -177,7 +177,7 @@ impl WindowsInfo {
             && self.display_version.is_none()
             && self.build_number.is_none()
         {
-            return "Edition Windows non detectee".to_string();
+            return "Édition Windows non détectée".to_string();
         }
         let mut out = match self.build_number {
             Some(b) if b < 22000 => String::from("Windows"),
@@ -200,10 +200,10 @@ impl WindowsInfo {
     /// Message d'information adapte a l'edition concernant `AllowTelemetry` et le MCO.
     pub fn telemetry_banner_message(&self) -> String {
         if self.allow_telemetry_zero_supported() {
-            "Point MCO (Enterprise/Education/Server) : AllowTelemetry = 0 (Securite) est pris en charge mais peut couper les rapports Windows Update for Business, Autopatch et Endpoint Analytics (qui exigent au moins 1)."
+            "Point MCO (Enterprise/Education/Server) : AllowTelemetry = 0 (Sécurité) est pris en charge mais peut couper les rapports Windows Update for Business, Autopatch et Endpoint Analytics (qui exigent au moins 1)."
                 .to_string()
         } else {
-            "Note Famille/Pro : Windows ramene AllowTelemetry = 0 (Securite) au niveau 1 (Requis) sur les editions Famille et Pro. Desactiver le service DiagTrack complete la mesure."
+            "Note Famille/Pro : Windows ramène AllowTelemetry = 0 (Sécurité) au niveau 1 (Requis) sur les éditions Famille et Pro. Désactiver le service DiagTrack complète la mesure."
                 .to_string()
         }
     }
@@ -295,6 +295,18 @@ pub enum SessionStatus {
     Partial,
     /// Operation annulee par l'utilisateur entre deux reglages.
     Cancelled,
+}
+
+impl SessionStatus {
+    /// Libelle francais lisible pour l'interface (sans mention de version JSON).
+    pub fn label(self) -> &'static str {
+        match self {
+            SessionStatus::Pending => "en attente",
+            SessionStatus::Completed => "terminée",
+            SessionStatus::Partial => "partielle",
+            SessionStatus::Cancelled => "annulée",
+        }
+    }
 }
 
 /// Etat anterieur d'une operation elementaire, enregistre avant modification.

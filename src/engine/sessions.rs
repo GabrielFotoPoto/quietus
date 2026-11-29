@@ -52,9 +52,9 @@ fn write_file_atomic(dir: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
             .write(true)
             .create_new(true)
             .open(&tmp)
-            .with_context(|| format!("creation du fichier temporaire {}", tmp.display()))?;
+            .with_context(|| format!("création du fichier temporaire {}", tmp.display()))?;
         file.write_all(bytes)
-            .context("ecriture des donnees de sauvegarde")?;
+            .context("écriture des données de sauvegarde")?;
         file.sync_all()
             .context("synchronisation disque de la sauvegarde")?;
         // Fermeture explicite avant renommage (requis sur Windows).
@@ -109,7 +109,7 @@ pub fn overwrite_session_atomic(target: &Path, session: &Session) -> Result<()> 
     }
     if let Ok(meta) = fs::symlink_metadata(target) {
         if meta.file_type().is_symlink() {
-            bail!("ecriture refusee sur un lien symbolique");
+            bail!("écriture refusée sur un lien symbolique");
         }
     }
     let dir = target
@@ -130,12 +130,12 @@ pub fn load_session_file(path: &Path) -> Result<BackupEntry> {
         bail!("nom de fichier hors convention backup-*.json : {filename}");
     }
 
-    let meta = fs::symlink_metadata(path).context("lecture des metadonnees impossible")?;
+    let meta = fs::symlink_metadata(path).context("lecture des métadonnées impossible")?;
     if meta.file_type().is_symlink() {
-        bail!("lien symbolique refuse");
+        bail!("lien symbolique refusé");
     }
     if !meta.file_type().is_file() {
-        bail!("entree non fichier refusee");
+        bail!("entrée non fichier refusée");
     }
     if meta.len() > MAX_BACKUP_FILE_BYTES {
         bail!(
@@ -152,7 +152,7 @@ pub fn load_session_file(path: &Path) -> Result<BackupEntry> {
         .context("lecture impossible")?;
     if data.len() as u64 > MAX_BACKUP_FILE_BYTES {
         bail!(
-            "fichier trop volumineux (limite {} octets depassee)",
+            "fichier trop volumineux (limite {} octets dépassée)",
             MAX_BACKUP_FILE_BYTES
         );
     }
@@ -172,7 +172,7 @@ pub fn list_sessions_from(dir: &Path) -> Result<SessionList> {
     }
     let mut files: Vec<PathBuf> = Vec::new();
     for entry in fs::read_dir(dir)? {
-        let entry = entry.context("lecture d'une entree du dossier de sauvegardes")?;
+        let entry = entry.context("lecture d'une entrée du dossier de sauvegardes")?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if is_backup_filename(&name) {
@@ -201,19 +201,19 @@ pub fn list_sessions_from(dir: &Path) -> Result<SessionList> {
 pub fn delete_backup_in(dir: &Path, target: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(target).context("fichier de sauvegarde introuvable")?;
     if meta.file_type().is_symlink() {
-        bail!("suppression refusee : les liens symboliques ne sont pas autorises");
+        bail!("suppression refusée : les liens symboliques ne sont pas autorisés");
     }
     let canon_dir = fs::canonicalize(dir).context("dossier de sauvegarde invalide")?;
     let canon_target = fs::canonicalize(target).context("fichier de sauvegarde introuvable")?;
     if canon_target.parent() != Some(canon_dir.as_path()) {
-        bail!("suppression refusee : le fichier est hors du dossier de sauvegardes");
+        bail!("suppression refusée : le fichier est hors du dossier de sauvegardes");
     }
     let name = canon_target
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     if !is_backup_filename(&name) {
-        bail!("suppression refusee : nom de fichier inattendu ({name})");
+        bail!("suppression refusée : nom de fichier inattendu ({name})");
     }
     fs::remove_file(canon_target).context("suppression du fichier de sauvegarde")?;
     Ok(())

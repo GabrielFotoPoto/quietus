@@ -31,7 +31,7 @@ pub struct WinServices;
 
 fn to_wide(s: &str) -> Result<Vec<u16>> {
     if s.contains('\0') {
-        bail!("caractere NUL interdit dans un nom de service");
+        bail!("caractère NUL interdit dans un nom de service");
     }
     Ok(s.encode_utf16().chain(std::iter::once(0u16)).collect())
 }
@@ -65,7 +65,7 @@ fn from_win_start(st: SERVICE_START_TYPE) -> Result<StartType> {
         SERVICE_AUTO_START => Ok(StartType::Auto),
         SERVICE_DEMAND_START => Ok(StartType::Demand),
         SERVICE_DISABLED => Ok(StartType::Disabled),
-        other => bail!("type de demarrage SCM inconnu ({})", other.0),
+        other => bail!("type de démarrage SCM inconnu ({})", other.0),
     }
 }
 
@@ -139,7 +139,7 @@ fn query_status_process(svc: &ScHandle, name: &str) -> Result<SERVICE_STATUS_PRO
     };
     // SAFETY: `svc.raw()` est valide et `slice` a la taille exacte de `SERVICE_STATUS_PROCESS`.
     unsafe { QueryServiceStatusEx(svc.raw(), SC_STATUS_PROCESS_INFO, Some(slice), &mut needed) }
-        .with_context(|| format!("lecture de l'etat du service {name}"))?;
+        .with_context(|| format!("lecture de l'état du service {name}"))?;
     Ok(status)
 }
 
@@ -167,7 +167,7 @@ impl ServiceController for WinServices {
 
     fn set_start_type(&self, name: &str, start: StartType, delayed_auto: bool) -> Result<()> {
         if matches!(start, StartType::Boot | StartType::System) {
-            bail!("type de demarrage {start:?} refuse par securite pour le service {name}");
+            bail!("type de démarrage {start:?} refusé par sécurité pour le service {name}");
         }
         let scm = open_scm()?;
         let Some(svc) = open_service(&scm, name, SERVICE_CHANGE_CONFIG)? else {
@@ -189,7 +189,7 @@ impl ServiceController for WinServices {
                 PCWSTR::null(),
             )
         }
-        .with_context(|| format!("modification du type de demarrage de {name}"))?;
+        .with_context(|| format!("modification du type de démarrage de {name}"))?;
 
         if start == StartType::Auto {
             let info = SERVICE_DELAYED_AUTO_START_INFO {
@@ -203,7 +203,7 @@ impl ServiceController for WinServices {
                     Some((&info as *const SERVICE_DELAYED_AUTO_START_INFO).cast::<c_void>()),
                 )
             }
-            .with_context(|| format!("configuration du demarrage differe de {name}"))?;
+            .with_context(|| format!("configuration du démarrage différé de {name}"))?;
         }
         Ok(())
     }
@@ -224,7 +224,7 @@ impl ServiceController for WinServices {
             if is_win32_err(&err, ERROR_SERVICE_NOT_ACTIVE) {
                 return Ok(());
             }
-            return Err(anyhow::Error::new(err).context(format!("arret du service {name}")));
+            return Err(anyhow::Error::new(err).context(format!("arrêt du service {name}")));
         }
 
         let deadline = Instant::now() + STATE_TIMEOUT;
@@ -233,7 +233,7 @@ impl ServiceController for WinServices {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                bail!("delai d'arret depasse (30 s) pour le service {name}");
+                bail!("délai d'arrêt dépassé (30 s) pour le service {name}");
             }
             std::thread::sleep(POLL_INTERVAL);
         }
@@ -251,7 +251,7 @@ impl ServiceController for WinServices {
             if is_win32_err(&err, ERROR_SERVICE_ALREADY_RUNNING) {
                 return Ok(());
             }
-            return Err(anyhow::Error::new(err).context(format!("demarrage du service {name}")));
+            return Err(anyhow::Error::new(err).context(format!("démarrage du service {name}")));
         }
 
         let deadline = Instant::now() + STATE_TIMEOUT;
@@ -261,10 +261,10 @@ impl ServiceController for WinServices {
                 return Ok(());
             }
             if state == SERVICE_STOPPED {
-                bail!("le service {name} s'est arrete immediatement apres son demarrage");
+                bail!("le service {name} s'est arrêté immédiatement après son démarrage");
             }
             if Instant::now() >= deadline {
-                bail!("delai de demarrage depasse (30 s) pour le service {name}");
+                bail!("délai de démarrage dépassé (30 s) pour le service {name}");
             }
             std::thread::sleep(POLL_INTERVAL);
         }

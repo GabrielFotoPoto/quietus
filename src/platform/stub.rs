@@ -49,11 +49,11 @@ impl ServiceController for StubServices {
 
 impl TaskScheduler for StubTasks {
     fn statuses(&self, _paths: &[&str]) -> Result<HashMap<String, TaskStatus>> {
-        bail!("Planificateur de taches non disponible hors Windows")
+        bail!("Planificateur de tâches non disponible hors Windows")
     }
 
     fn set_enabled(&self, _path: &str, _enabled: bool) -> Result<()> {
-        bail!("Planificateur de taches non disponible hors Windows")
+        bail!("Planificateur de tâches non disponible hors Windows")
     }
 }
 

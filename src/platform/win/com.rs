@@ -25,7 +25,7 @@ impl ComGuard {
                 should_uninit: false,
             })
         } else {
-            bail!("echec d'initialisation COM (HRESULT 0x{:08X})", hr.0 as u32);
+            bail!("échec d'initialisation COM (HRESULT 0x{:08X})", hr.0 as u32);
         }
     }
 }
