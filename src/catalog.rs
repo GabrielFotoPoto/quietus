@@ -1,7 +1,9 @@
-//! Catalogue des 15 reglages de confidentialite Windows 11 et listes blanches
+//! Catalogue des 22 reglages de confidentialite Windows 11 et listes blanches
 //! derivees (registre, taches planifiees, services) pour la validation stricte.
 
-use crate::model::{Action, Category, Hive, RegData, RegOp, Risk, ServiceOp, Tweak};
+use crate::model::{
+    Action, BuildRange, Category, Effect, Hive, RegData, RegOp, Risk, ServiceOp, Tweak,
+};
 use crate::ports::StartType;
 use anyhow::{bail, Result};
 
@@ -47,9 +49,10 @@ fn service(name: &'static str) -> Action {
     }])
 }
 
-/// Construit le catalogue complet des 15 reglages.
+/// Construit le catalogue complet des 22 reglages Windows 11.
 pub fn catalog() -> Vec<Tweak> {
     use Category::*;
+    use Effect::*;
     use Hive::*;
     use Risk::*;
 
@@ -60,8 +63,10 @@ pub fn catalog() -> Vec<Tweak> {
             category: TelemetrieCoeur,
             risk: Sur,
             description: "Regle par strategie le niveau de donnees de diagnostic envoyees a Microsoft.",
-            impact: "Reduit la collecte au minimum. Sur une edition Pro, Windows maintient un socle 'Requis' non supprimable par cette seule cle.",
-            requires_reboot: false,
+            impact: "Reduit la collecte au minimum. Sur une edition Famille ou Pro, Windows maintient un socle 'Requis' (niveau 1) non supprimable par cette seule cle.",
+            mco_note: Some("Point MCO : sur Famille/Pro, Windows ramene 0 au niveau 1 (Requis). Sur Enterprise/Education, 0 peut couper les rapports Windows Update for Business, Autopatch et Endpoint Analytics (qui exigent au moins 1)."),
+            effect: Immediat,
+            applies_to: None,
             action: reg(vec![dword(
                 Hklm,
                 r"SOFTWARE\Policies\Microsoft\Windows\DataCollection",
@@ -76,7 +81,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Modere,
             description: "Service Windows qui collecte et transmet les donnees de diagnostic.",
             impact: "Coupe la remontee de telemetrie a la source (service arrete et desactive). Sans effet notable sur l'usage courant.",
-            requires_reboot: false,
+            mco_note: Some("Point MCO : n'affecte ni Windows Update ni Defender, mais peut couper Endpoint Analytics / Update Compliance en environnement gere."),
+            effect: Immediat,
+            applies_to: None,
             action: service("DiagTrack"),
         },
         Tweak {
@@ -86,7 +93,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Modere,
             description: "Service lie a la remontee de donnees ; inutile hors gestion d'appareils mobiles.",
             impact: "Aucun effet pour un poste de bureau classique (service arrete et desactive).",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: service("dmwappushservice"),
         },
         Tweak {
@@ -96,7 +105,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Modere,
             description: "Taches planifiees qui collectent et envoient des donnees d'usage (Consolidator, UsbCeip).",
             impact: "Fin de la collecte CEIP planifiee. Aucun effet fonctionnel. Taches absentes ignorees.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: Action::ScheduledTasks(vec![
                 r"\Microsoft\Windows\Customer Experience Improvement Program\Consolidator",
                 r"\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip",
@@ -111,7 +122,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Modere,
             description: "Taches qui analysent le systeme et les apps pour la telemetrie de compatibilite.",
             impact: "Stoppe l'analyse de compatibilite planifiee. Sans effet sur l'usage courant.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: Action::ScheduledTasks(vec![
                 // Nom classique (Win10 / anciens Win11)...
                 r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser",
@@ -122,13 +135,151 @@ pub fn catalog() -> Vec<Tweak> {
             ]),
         },
         Tweak {
+            id: "copilot_policy",
+            name: "Windows Copilot (barre laterale)",
+            category: IaEtAssistants,
+            risk: Sur,
+            description: "Desactive par strategie la barre laterale Windows Copilot integree a Windows 11 23H2.",
+            impact: "Masque et desactive la barre laterale Copilot sur Windows 11 23H2. En 24H2/25H2 Copilot est une application distincte (reglage Non applicable).",
+            mco_note: None,
+            effect: FermetureSession,
+            applies_to: Some(BuildRange {
+                min: Some(22621),
+                max: Some(22631),
+            }),
+            action: reg(vec![dword(
+                Hkcu,
+                r"Software\Policies\Microsoft\Windows\WindowsCopilot",
+                "TurnOffWindowsCopilot",
+                1,
+            )]),
+        },
+        Tweak {
+            id: "recall_snapshots",
+            name: "Recall : enregistrement des captures",
+            category: IaEtAssistants,
+            risk: Sur,
+            description: "Desactive par strategie l'enregistrement des captures d'ecran Windows Recall sur les PC Copilot+ (Windows 11 24H2+). Le composant n'est pas desinstalle afin de rester 100 % reversible.",
+            impact: "Bloque l'enregistrement des instantanes Recall. Sans effet sur les PC non Copilot+, reversible a tout moment via Restauration.",
+            mco_note: Some("Point MCO : blocage par strategie uniquement (le composant Recall reste present mais inactif) pour garantir la reversibilite sans casser les mises a jour Windows."),
+            effect: FermetureSession,
+            applies_to: Some(BuildRange {
+                min: Some(26100),
+                max: None,
+            }),
+            action: reg(vec![dword(
+                Hklm,
+                r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI",
+                "DisableAIDataAnalysis",
+                1,
+            )]),
+        },
+        Tweak {
+            id: "click_to_do",
+            name: "Click to Do",
+            category: IaEtAssistants,
+            risk: Sur,
+            description: "Desactive par strategie les actions contextuelles IA Click to Do sur les PC Copilot+ (Windows 11 24H2+).",
+            impact: "Desactive les suggestions contextuelles Click to Do a l'ecran. Sans effet sur les PC non Copilot+.",
+            mco_note: None,
+            effect: FermetureSession,
+            applies_to: Some(BuildRange {
+                min: Some(26100),
+                max: None,
+            }),
+            action: reg(vec![dword(
+                Hklm,
+                r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI",
+                "DisableClickToDo",
+                1,
+            )]),
+        },
+        Tweak {
+            id: "widgets",
+            name: "Widgets / Actualites et centres d'interet",
+            category: RechercheEtWidgets,
+            risk: Sur,
+            description: "Desactive par strategie le panneau Widgets et le flux Actualites et centres d'interet de la barre des taches.",
+            impact: "Supprime le panneau Widgets et ses flux d'actualites/meteo en arriere-plan. Aucun effet sur le reste de la barre des taches.",
+            mco_note: None,
+            effect: FermetureSession,
+            applies_to: None,
+            action: reg(vec![dword(
+                Hklm,
+                r"SOFTWARE\Policies\Microsoft\Dsh",
+                "AllowNewsAndInterests",
+                0,
+            )]),
+        },
+        Tweak {
+            id: "start_web_search",
+            name: "Recherche web Bing dans Demarrer",
+            category: RechercheEtWidgets,
+            risk: Sur,
+            description: "Desactive par strategie l'envoi des saisies du menu Demarrer vers la recherche web Bing et les suggestions en ligne.",
+            impact: "La recherche Demarrer reste strictement locale (applications et fichiers). Effet de bord : masque aussi les recherches recentes dans l'Explorateur de fichiers.",
+            mco_note: None,
+            effect: FermetureSession,
+            applies_to: None,
+            action: reg(vec![dword(
+                Hkcu,
+                r"Software\Policies\Microsoft\Windows\Explorer",
+                "DisableSearchBoxSuggestions",
+                1,
+            )]),
+        },
+        Tweak {
+            id: "search_highlights",
+            name: "Points forts de la recherche",
+            category: RechercheEtWidgets,
+            risk: Sur,
+            description: "Desactive par strategie les illustrations, tendances et contenus dynamiques affiches dans la barre de recherche Windows.",
+            impact: "Retire les contenus dynamiques de la zone de recherche sans perturber la recherche locale.",
+            mco_note: None,
+            effect: FermetureSession,
+            applies_to: None,
+            action: reg(vec![dword(
+                Hklm,
+                r"SOFTWARE\Policies\Microsoft\Windows\Windows Search",
+                "EnableDynamicContentInWSB",
+                0,
+            )]),
+        },
+        Tweak {
+            id: "edge_telemetry",
+            name: "Edge : retours et personnalisation",
+            category: NavigateurEdge,
+            risk: Modere,
+            description: "Desactive par strategie les rapports de personnalisation et l'envoi de retours dans Microsoft Edge (sans modifier DiagnosticData). Prend effet au redemarrage d'Edge ; Edge affiche alors 'Gere par votre organisation'.",
+            impact: "Coupe le partage de personnalisation et les retours utilisateur dans Edge. Prend effet au redemarrage d'Edge et fait apparaitre le bandeau 'Gere par votre organisation' dans Edge.",
+            mco_note: Some("Point MCO : seules les deux cles sures (PersonalizationReportingEnabled et UserFeedbackAllowed) sont appliquees ; DiagnosticData n'est pas modifie."),
+            effect: Immediat,
+            applies_to: None,
+            action: reg(vec![
+                dword(
+                    Hklm,
+                    r"SOFTWARE\Policies\Microsoft\Edge",
+                    "PersonalizationReportingEnabled",
+                    0,
+                ),
+                dword(
+                    Hklm,
+                    r"SOFTWARE\Policies\Microsoft\Edge",
+                    "UserFeedbackAllowed",
+                    0,
+                ),
+            ]),
+        },
+        Tweak {
             id: "error_reporting",
             name: "Rapports d'erreurs Windows (WER)",
             category: RapportsEtRetours,
             risk: Modere,
             description: "Envoie a Microsoft des rapports lors des plantages d'applications ou du systeme.",
             impact: "Les plantages ne sont plus transmis. Le diagnostic local reste possible via l'Observateur d'evenements.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: reg(vec![dword(
                 Hklm,
                 r"SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting",
@@ -143,7 +294,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Sur,
             description: "Frequence a laquelle Windows sollicite votre avis via des fenetres de feedback.",
             impact: "Supprime les demandes de feedback. Aucun effet fonctionnel.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: reg(vec![dword(
                 Hkcu,
                 r"Software\Microsoft\Siuf\Rules",
@@ -158,7 +311,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Sur,
             description: "Taches planifiees liees aux fenetres de feedback et a leur telechargement.",
             impact: "Fin des taches de feedback planifiees. Aucun effet fonctionnel.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: Action::ScheduledTasks(vec![
                 r"\Microsoft\Windows\Feedback\Siuf\DmClient",
                 r"\Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload",
@@ -171,7 +326,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Sur,
             description: "Identifiant unique utilise pour personnaliser les publicites entre applications.",
             impact: "Les apps ne peuvent plus vous pister via cet identifiant. Les pubs restent presentes mais non personnalisees.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: reg(vec![dword(
                 Hkcu,
                 r"SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo",
@@ -186,7 +343,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Sur,
             description: "Utilise vos donnees de diagnostic pour des suggestions et publicites ciblees.",
             impact: "Fin des suggestions personnalisees basees sur la telemetrie. Aucun effet fonctionnel.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: reg(vec![dword(
                 Hkcu,
                 r"Software\Microsoft\Windows\CurrentVersion\Privacy",
@@ -201,7 +360,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Sur,
             description: "Affiche des applications suggerees, du contenu promotionnel et des astuces.",
             impact: "Supprime les suggestions et le contenu promotionnel. Interface plus sobre.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: reg(vec![
                 dword(
                     Hkcu,
@@ -224,7 +385,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Sur,
             description: "Collecte et televerse l'historique de vos activites pour la fonction Timeline.",
             impact: "L'historique n'est plus collecte ni televerse. La Timeline cesse de se remplir.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: reg(vec![
                 dword(
                     Hklm,
@@ -247,7 +410,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Sur,
             description: "Suit les applications ouvertes pour personnaliser les resultats de recherche.",
             impact: "Le suivi cesse. Le menu Demarrer n'affiche plus les apps les plus utilisees.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: reg(vec![dword(
                 Hkcu,
                 r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
@@ -262,7 +427,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Sur,
             description: "Envoie des echantillons de frappe et d'ecriture pour personnaliser la saisie.",
             impact: "Fin de l'envoi d'echantillons. Les suggestions de saisie personnalisees sont desactivees.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: reg(vec![
                 dword(
                     Hkcu,
@@ -285,7 +452,9 @@ pub fn catalog() -> Vec<Tweak> {
             risk: Modere,
             description: "Autorise Windows et les applications a determiner votre position geographique.",
             impact: "Desactive la localisation pour tout le systeme. Meteo, cartes et 'Localiser mon appareil' ne fonctionneront plus.",
-            requires_reboot: false,
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
             action: reg(vec![RegOp {
                 hive: Hklm,
                 subkey: r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location",
@@ -403,9 +572,9 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_has_15_unique_tweaks_and_native_services() {
+    fn catalog_has_22_unique_tweaks_and_native_services() {
         let items = catalog();
-        assert_eq!(items.len(), 15);
+        assert_eq!(items.len(), 22);
         let mut seen = HashSet::new();
         for t in &items {
             assert!(!t.id.trim().is_empty(), "id vide");
@@ -421,9 +590,57 @@ mod tests {
 
         for id in ["diagtrack_service", "dmwappush_service"] {
             let t = items.iter().find(|x| x.id == id).expect("service present");
-            assert!(!t.requires_reboot);
+            assert_eq!(t.effect, Effect::Immediat);
             assert!(matches!(t.action, Action::Services(_)));
         }
+
+        // Verification des 7 nouveaux reglages Win11 23H2-25H2 et de leur liste blanche.
+        let expected_new = [
+            ("copilot_policy", Category::IaEtAssistants, Risk::Sur),
+            ("recall_snapshots", Category::IaEtAssistants, Risk::Sur),
+            ("click_to_do", Category::IaEtAssistants, Risk::Sur),
+            ("widgets", Category::RechercheEtWidgets, Risk::Sur),
+            ("start_web_search", Category::RechercheEtWidgets, Risk::Sur),
+            ("search_highlights", Category::RechercheEtWidgets, Risk::Sur),
+            ("edge_telemetry", Category::NavigateurEdge, Risk::Modere),
+        ];
+        for (id, cat, risk) in expected_new {
+            let t = items
+                .iter()
+                .find(|x| x.id == id)
+                .unwrap_or_else(|| panic!("reglage manquant : {id}"));
+            assert_eq!(t.category, cat);
+            assert_eq!(t.risk, risk);
+            match &t.action {
+                Action::Registry(ops) => {
+                    assert!(!ops.is_empty());
+                    for op in ops {
+                        assert!(is_known_registry_op(op.hive, op.subkey, op.name, &items));
+                    }
+                }
+                _ => panic!("action registre attendue pour {id}"),
+            }
+        }
+
+        // Regles MCO : ne jamais inclure DiagnosticData, AllowRecallEnablement ni TaskbarDa.
+        assert!(!is_known_registry_op(
+            Hive::Hklm,
+            r"SOFTWARE\Policies\Microsoft\Edge",
+            "DiagnosticData",
+            &items
+        ));
+        assert!(!is_known_registry_op(
+            Hive::Hklm,
+            r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI",
+            "AllowRecallEnablement",
+            &items
+        ));
+        assert!(!is_known_registry_op(
+            Hive::Hkcu,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+            "TaskbarDa",
+            &items
+        ));
     }
 
     #[test]
@@ -438,6 +655,8 @@ mod tests {
         assert!(is_known_service_name("dmwappushservice", &cat));
         assert!(!is_known_service_name("WinDefend", &cat));
         assert!(!is_known_service_name("EventLog", &cat));
+        assert!(!is_known_service_name("WSearch", &cat));
+        assert!(!is_known_service_name("wuauserv", &cat));
     }
 
     #[test]

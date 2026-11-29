@@ -5,7 +5,7 @@
 use crate::engine::apply::{self, ApplyReport, ApplyRequest};
 use crate::engine::backup::{self, RestoreReport};
 use crate::engine::{detect, sessions};
-use crate::model::{BackupEntry, SessionList, Tweak, TweakState};
+use crate::model::{BackupEntry, SessionList, Tweak, TweakState, WindowsInfo};
 use crate::platform;
 use crate::ports::Ports;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -49,6 +49,7 @@ pub enum Event {
     Refreshed {
         states: Vec<TweakState>,
         elevated: bool,
+        windows_info: WindowsInfo,
     },
     Progress {
         current: usize,
@@ -187,14 +188,24 @@ fn run_job(
 ) {
     match job {
         Job::Refresh => {
-            let states = detect::detect_all(ports, catalog);
+            let windows_info = detect::detect_windows_info(ports.reg.as_ref());
+            let states = detect::detect_all(ports, catalog, windows_info.build_number);
             let elevated = platform::is_elevated();
-            emit(ev_tx, repaint, Event::Refreshed { states, elevated });
+            emit(
+                ev_tx,
+                repaint,
+                Event::Refreshed {
+                    states,
+                    elevated,
+                    windows_info,
+                },
+            );
         }
         Job::Apply {
             tweak_ids,
             create_restore_point,
         } => {
+            let windows_info = detect::detect_windows_info(ports.reg.as_ref());
             let selected: Vec<&Tweak> = tweak_ids
                 .iter()
                 .filter_map(|id| catalog.iter().find(|t| t.id == id))
@@ -207,6 +218,7 @@ fn run_job(
                         catalog,
                         backup_dir: &dir,
                         create_restore_point,
+                        build_number: windows_info.build_number,
                     };
                     apply::apply_selection(ports, &req, cancel, &mut |current, total, label| {
                         emit(
@@ -223,7 +235,7 @@ fn run_job(
                 }
                 Err(err) => Err(err),
             };
-            let states = detect::detect_all(ports, catalog);
+            let states = detect::detect_all(ports, catalog, windows_info.build_number);
             emit(ev_tx, repaint, Event::Applied { result, states });
         }
         Job::LoadSessions => {
@@ -232,6 +244,7 @@ fn run_job(
             emit(ev_tx, repaint, Event::SessionsLoaded(res));
         }
         Job::Restore { entry } => {
+            let windows_info = detect::detect_windows_info(ports.reg.as_ref());
             let report = backup::restore_session(
                 ports,
                 &entry.session,
@@ -249,7 +262,7 @@ fn run_job(
                     );
                 },
             );
-            let states = detect::detect_all(ports, catalog);
+            let states = detect::detect_all(ports, catalog, windows_info.build_number);
             emit(ev_tx, repaint, Event::Restored { report, states });
         }
         Job::DeleteBackup { path } => {
@@ -355,11 +368,71 @@ mod tests {
                     vec!["allow_telemetry", "advertising_id"]
                 );
                 assert!(!report.cancelled);
-                assert_eq!(states.len(), 15);
+                assert_eq!(states.len(), 22);
             }
             other => panic!("evenement inattendu : {other:?}"),
         }
         assert!(repaint.count.load(Ordering::Acquire) >= 3);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn worker_refresh_emits_windows_info_and_build_applicability() {
+        let dir = temp_dir("refresh_win");
+        let fake = FakePorts::new();
+        fake.reg.set(
+            Hive::Hklm,
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            "EditionID",
+            RegData::Sz("Professional".into()),
+        );
+        fake.reg.set(
+            Hive::Hklm,
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            "DisplayVersion",
+            RegData::Sz("24H2".into()),
+        );
+        fake.reg.set(
+            Hive::Hklm,
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            "CurrentBuildNumber",
+            RegData::Sz("26100".into()),
+        );
+
+        let repaint = Arc::new(CountingRepaint {
+            count: AtomicUsize::new(0),
+            cancel_on_first: None,
+        });
+        let cat = catalog::catalog();
+        let copilot_idx = cat
+            .iter()
+            .position(|t| t.id == "copilot_policy")
+            .expect("copilot_policy");
+        let recall_idx = cat
+            .iter()
+            .position(|t| t.id == "recall_snapshots")
+            .expect("recall_snapshots");
+        let worker = WorkerHandle::spawn(fake.ports(), cat, Some(dir.clone()), repaint);
+
+        assert!(worker.send(Job::Refresh));
+        let ev = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("refreshed");
+        match ev {
+            Event::Refreshed {
+                states,
+                windows_info,
+                ..
+            } => {
+                assert_eq!(states.len(), 22);
+                assert_eq!(windows_info.build_number, Some(26100));
+                assert_eq!(states[copilot_idx], TweakState::NotApplicable);
+                assert_eq!(states[recall_idx], TweakState::Enabled);
+            }
+            other => panic!("evenement inattendu : {other:?}"),
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }
