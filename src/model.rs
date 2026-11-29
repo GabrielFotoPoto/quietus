@@ -1,10 +1,20 @@
-//! Modele de donnees : un « reglage » (Tweak) decrit une action de
-//! confidentialite, son explication, son risque, et comment la lire / appliquer / annuler.
+//! Modele de donnees : un reglage (`Tweak`) decrit une action de confidentialite,
+//! son explication, son risque, et comment la lire / appliquer / annuler.
+//! Inclut les structures de session JSON avec retrocompatibilite v1 -> v2.
 
+use crate::ports::StartType;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// Version courante du format de sauvegarde JSON.
+pub const SESSION_VERSION: u32 = 2;
+
+fn default_v1() -> u32 {
+    1
+}
 
 /// Ruche de registre visee.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Hive {
     /// HKEY_LOCAL_MACHINE (reglages machine, requiert admin).
     Hklm,
@@ -73,8 +83,15 @@ pub struct RegOp {
     pub hive: Hive,
     pub subkey: &'static str,
     pub name: &'static str,
-    /// Valeur a ecrire pour DESACTIVER la fonction de telemetrie.
+    /// Valeur a ecrire pour desactiver la fonction de telemetrie.
     pub disable: RegData,
+}
+
+/// Une operation sur un service Windows : appliquer `disable` et arreter le service.
+#[derive(Clone, Debug)]
+pub struct ServiceOp {
+    pub name: &'static str,
+    pub disable: StartType,
 }
 
 /// Mecanisme par lequel un reglage agit.
@@ -85,16 +102,18 @@ pub enum Action {
     /// Desactivation de taches planifiees (chemin complet, p. ex.
     /// `\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser`).
     ScheduledTasks(Vec<&'static str>),
+    /// Desactivation et arret natif d'un ou plusieurs services Windows via le SCM.
+    Services(Vec<ServiceOp>),
 }
 
-/// Etat courant d'un reglage, calcule en lisant le registre.
+/// Etat courant d'un reglage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TweakState {
-    /// La telemetrie est deja desactivee (toutes les valeurs « disable » sont en place).
+    /// La telemetrie est deja desactivee.
     Disabled,
-    /// La telemetrie est active (au moins une valeur ne correspond pas).
+    /// La telemetrie est active.
     Enabled,
-    /// Impossible de lire l'etat (cle inaccessible, etc.).
+    /// Impossible de lire l'etat (ou chargement en cours).
     Unknown,
 }
 
@@ -111,4 +130,90 @@ pub struct Tweak {
     pub impact: &'static str,
     pub requires_reboot: bool,
     pub action: Action,
+}
+
+/// Statut final d'une session de sauvegarde.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SessionStatus {
+    /// Session ecrite avant application (etat transitoire ou interrompu brutalement).
+    Pending,
+    /// Tous les reglages de la session ont ete appliques.
+    #[default]
+    Completed,
+    /// Certains reglages ont ete appliques avant un echec sur un reglage suivant.
+    Partial,
+    /// Operation annulee par l'utilisateur entre deux reglages.
+    Cancelled,
+}
+
+/// Etat anterieur d'une operation elementaire, enregistre avant modification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OpBackup {
+    Registry {
+        hive: Hive,
+        subkey: String,
+        name: String,
+        /// La valeur existait-elle avant notre intervention ?
+        existed: bool,
+        previous: Option<RegData>,
+    },
+    Task {
+        path: String,
+        /// La tache etait-elle active avant notre intervention ?
+        was_enabled: bool,
+    },
+    Service {
+        name: String,
+        /// Le service existait-il avant notre intervention ?
+        existed: bool,
+        start: StartType,
+        delayed_auto: bool,
+        was_running: bool,
+    },
+}
+
+impl OpBackup {
+    /// Libelle court pour les messages d'erreur ou de rollback.
+    pub fn label(&self) -> String {
+        match self {
+            OpBackup::Registry {
+                hive, subkey, name, ..
+            } => format!("{hive:?}\\{subkey}\\{name}"),
+            OpBackup::Task { path, .. } => path.clone(),
+            OpBackup::Service { name, .. } => format!("Service\\{name}"),
+        }
+    }
+}
+
+/// Sauvegarde de toutes les operations d'un reglage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TweakBackup {
+    pub tweak_id: String,
+    pub ops: Vec<OpBackup>,
+}
+
+/// Session de sauvegarde JSON (v1 retrocompatible via `default_v1` et `SessionStatus::default`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    #[serde(default = "default_v1")]
+    pub version: u32,
+    #[serde(default)]
+    pub status: SessionStatus,
+    pub created: String,
+    pub tweaks: Vec<TweakBackup>,
+}
+
+/// Entree d'historique de sauvegarde pour l'interface de restauration.
+#[derive(Clone, Debug)]
+pub struct BackupEntry {
+    pub path: PathBuf,
+    pub filename: String,
+    pub session: Session,
+}
+
+/// Resultat du chargement de l'historique : sessions valides + alertes sur fichiers refuses/corrompus.
+#[derive(Clone, Debug, Default)]
+pub struct SessionList {
+    pub entries: Vec<BackupEntry>,
+    pub warnings: Vec<String>,
 }

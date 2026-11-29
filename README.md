@@ -80,27 +80,41 @@ Deux facons de passer l'avertissement :
 L'invite **administrateur** (UAC) jaune qui suit est, elle, **voulue** : l'outil
 a besoin des droits machine pour certains reglages.
 
-## Portee
+## Portee et architecture
 
-Reglages de niveau **Sur** et **Modere**, tous reversibles, par le registre ou les
-taches planifiees :
-telemetrie coeur (AllowTelemetry, service DiagTrack, dmwappushservice, taches CEIP
-et compatibilite), rapports d'erreurs et feedback, identifiant de publicite et
-experiences personnalisees, suggestions du menu Demarrer, historique d'activite,
-suivi des lancements d'apps, personnalisation de la saisie, localisation.
+Reglages de niveau **Sur** et **Modere**, tous reversibles, appliques par des
+appels **Win32 / COM natifs** (aucun appel `powershell.exe` ni shell externe) :
+- **Registre (`winreg`)** : AllowTelemetry, rapports d'erreurs (WER), feedback,
+  identifiant de publicite, experiences personnalisees, suggestions du menu
+  Demarrer, historique d'activite, suivi des lancements d'apps, personnalisation
+  de la saisie, localisation.
+- **Services Windows (`SCM` natif)** : arret immediat et desactivation de
+  `DiagTrack` et `dmwappushservice` (sans redemarrage requis), avec sauvegarde et
+  restauration du type de demarrage, du mode differe et de l'etat d'execution.
+- **Taches planifiees (COM Task Scheduler 2.0)** : taches CEIP, compatibilite et
+  feedback SIUF.
+- **Points de restauration (`SRSetRestorePointW`)** : creation optionnelle avant
+  application dans le respect de la limite native Windows de 24 h (aucune
+  modification de `SystemRestoreCreationFrequency`).
+- **Interface asynchrone (`egui` / thread de travail dedie)** : demarrage non
+  bloquant, progression en direct, verrouillage des controles pendant les
+  operations et annulation cooperative entre deux reglages.
 
 > **Note d'honnetete** : sur une edition **Pro**, la cle `AllowTelemetry` ne
-> descend pas officiellement a zero (socle ? Requis ? maintenu par Microsoft) ;
-> la desactivation du service DiagTrack complete neanmoins fortement la mesure.
+> descend pas officiellement a zero (socle "Requis" maintenu par Microsoft) ;
+> l'arret et la desactivation du service DiagTrack completent neanmoins fortement
+> la mesure.
 
 ## Compilation et tests
 
 Binaire Windows produit par compilation croisee depuis Linux :
 
 ```bash
-cargo test
-cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings
-cargo build --release --target x86_64-pc-windows-gnu
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo clippy --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+cargo build --release --locked --target x86_64-pc-windows-gnu
 ```
 
 ## Avertissement

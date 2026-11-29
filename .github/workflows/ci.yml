@@ -74,6 +74,18 @@ jobs:
       - name: Build release cross-compile (x86_64-pc-windows-gnu)
         run: cargo build --release --locked --target x86_64-pc-windows-gnu
 
+      - name: Verification de la taille du binaire release GNU (seuil 4,5 Mio)
+        shell: bash
+        run: |
+          BIN="target/x86_64-pc-windows-gnu/release/quietus.exe"
+          MAX_BYTES=4718592
+          SIZE=$(stat -c%s "$BIN")
+          echo "Taille quietus.exe : $SIZE octets (seuil : $MAX_BYTES octets)"
+          if [ "$SIZE" -gt "$MAX_BYTES" ]; then
+            echo "Erreur : quietus.exe depasse le seuil de 4,5 Mio ($SIZE > $MAX_BYTES)."
+            exit 1
+          fi
+
   security-audit:
     name: Audit des dependances (cargo-audit)
     runs-on: ubuntu-latest
