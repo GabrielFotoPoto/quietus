@@ -12,11 +12,12 @@ pub enum Hive {
     Hkcu,
 }
 
-/// Donnee de registre geree en v1 (la grande majorite des tweaks sont des DWORD).
+/// Donnee de registre geree (DWORD, SZ et EXPAND_SZ pour preserver les variables d'environnement).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RegData {
     Dword(u32),
     Sz(String),
+    ExpandSz(String),
 }
 
 /// Categorie d'affichage.

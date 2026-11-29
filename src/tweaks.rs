@@ -266,37 +266,132 @@ pub fn detect(tweak: &Tweak, task_states: &HashMap<String, TaskStatus>) -> Tweak
     }
 }
 
-/// Applique un reglage (desactive la telemetrie correspondante).
-/// Pour un groupe de taches planifiees, tente chaque tache et remonte les erreurs
-/// eventuelles (ex. tache protegee par TrustedInstaller) au lieu de les ignorer.
-pub fn apply(tweak: &Tweak) -> Result<()> {
+/// Resultat d'un rollback partiel apres echec d'application.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RollbackReport {
+    pub restored_ops: usize,
+    pub failed_ops: Vec<String>,
+}
+
+/// Resultat de l'application d'un lot de reglages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BatchApplyOutcome {
+    /// Tous les reglages du lot ont ete appliques sans erreur.
+    AllApplied { count: usize, requires_reboot: bool },
+    /// Un reglage a echoue ; les operations deja appliquees dans ce lot ont ete annulees.
+    FailedAndRolledBack {
+        failed_tweak_id: String,
+        error: String,
+        rollback: RollbackReport,
+    },
+}
+
+fn rollback_applied_ops<F>(
+    applied_ops: &[crate::backup::OpBackup],
+    mut restore_op: F,
+) -> RollbackReport
+where
+    F: FnMut(&crate::backup::OpBackup) -> Result<()>,
+{
+    let mut report = RollbackReport::default();
+    // Restauration en ordre inverse (LIFO) pour defaire d'abord les modifications les plus recentes.
+    for op in applied_ops.iter().rev() {
+        match restore_op(op) {
+            Ok(()) => report.restored_ops += 1,
+            Err(err) => report.failed_ops.push(format!("{} ({err})", op.label())),
+        }
+    }
+    report
+}
+
+fn apply_tweak_ops<FR, FT>(
+    tweak: &Tweak,
+    tb: &crate::backup::TweakBackup,
+    applied_ops: &mut Vec<crate::backup::OpBackup>,
+    apply_reg: &mut FR,
+    disable_task: &mut FT,
+) -> Result<()>
+where
+    FR: FnMut(&RegOp) -> Result<()>,
+    FT: FnMut(&str) -> Result<()>,
+{
     match &tweak.action {
         Action::Registry(ops) => {
-            for op in ops {
-                registry::write(op.hive, op.subkey, op.name, &op.disable)?;
+            if ops.len() != tb.ops.len() {
+                bail!("sauvegarde incoherente pour {}", tweak.id);
+            }
+            for (op, op_backup) in ops.iter().zip(&tb.ops) {
+                apply_reg(op)?;
+                applied_ops.push(op_backup.clone());
             }
         }
         Action::ScheduledTasks(paths) => {
-            let mut errors = Vec::new();
-            for p in paths {
-                if let Err(e) = tasks::disable(p) {
-                    errors.push(format!("{p} ({e})"));
-                }
+            if paths.len() != tb.ops.len() {
+                bail!("sauvegarde incoherente pour {}", tweak.id);
             }
-            if !errors.is_empty() {
-                bail!(
-                    "certaines taches ont refuse la desactivation : {}",
-                    errors.join("; ")
-                );
+            for (path, op_backup) in paths.iter().zip(&tb.ops) {
+                disable_task(path)?;
+                applied_ops.push(op_backup.clone());
             }
         }
     }
     Ok(())
 }
 
+fn apply_batch_with<FR, FT, FRo>(
+    items: &[(&Tweak, &crate::backup::TweakBackup)],
+    mut apply_reg: FR,
+    mut disable_task: FT,
+    restore_op: FRo,
+) -> BatchApplyOutcome
+where
+    FR: FnMut(&RegOp) -> Result<()>,
+    FT: FnMut(&str) -> Result<()>,
+    FRo: FnMut(&crate::backup::OpBackup) -> Result<()>,
+{
+    let mut applied_ops = Vec::new();
+    let mut requires_reboot = false;
+
+    for &(tweak, tb) in items {
+        if let Err(err) = apply_tweak_ops(
+            tweak,
+            tb,
+            &mut applied_ops,
+            &mut apply_reg,
+            &mut disable_task,
+        ) {
+            let rollback = rollback_applied_ops(&applied_ops, restore_op);
+            return BatchApplyOutcome::FailedAndRolledBack {
+                failed_tweak_id: tweak.id.to_string(),
+                error: err.to_string(),
+                rollback,
+            };
+        }
+        requires_reboot |= tweak.requires_reboot;
+    }
+
+    BatchApplyOutcome::AllApplied {
+        count: items.len(),
+        requires_reboot,
+    }
+}
+
+/// Applique un lot de reglages deja captures. En cas d'echec (y compris en cours
+/// d'un reglage multi-operations), annule immediatement tout ce qui a deja ete
+/// modifie dans ce lot.
+pub fn apply_batch(items: &[(&Tweak, &crate::backup::TweakBackup)]) -> BatchApplyOutcome {
+    apply_batch_with(
+        items,
+        |op| registry::write(op.hive, op.subkey, op.name, &op.disable),
+        tasks::disable,
+        crate::backup::restore_op,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backup::{OpBackup, TweakBackup};
     use std::collections::HashSet;
 
     #[test]
@@ -355,5 +450,131 @@ mod tests {
             TaskStatus::Enabled,
         );
         assert_eq!(detect(&tweak, &map), TweakState::Enabled);
+    }
+
+    fn fake_backup_for(tweak: &Tweak) -> TweakBackup {
+        let ops = match &tweak.action {
+            Action::Registry(reg_ops) => reg_ops
+                .iter()
+                .map(|op| OpBackup::Registry {
+                    hive: op.hive,
+                    subkey: op.subkey.to_string(),
+                    name: op.name.to_string(),
+                    existed: false,
+                    previous: None,
+                })
+                .collect(),
+            Action::ScheduledTasks(paths) => paths
+                .iter()
+                .map(|p| OpBackup::Task {
+                    path: (*p).to_string(),
+                    was_enabled: true,
+                })
+                .collect(),
+        };
+        TweakBackup {
+            tweak_id: tweak.id.to_string(),
+            ops,
+        }
+    }
+
+    #[test]
+    fn apply_batch_rolls_back_previous_tweaks_and_partial_multi_op_in_lifo_order() {
+        let cat = catalog();
+        let t1 = cat.iter().find(|t| t.id == "allow_telemetry").unwrap();
+        let t2 = cat.iter().find(|t| t.id == "activity_history").unwrap();
+        let t3 = cat.iter().find(|t| t.id == "advertising_id").unwrap();
+        let b1 = fake_backup_for(t1);
+        let b2 = fake_backup_for(t2);
+        let b3 = fake_backup_for(t3);
+
+        let mut written = Vec::new();
+        let mut rolled_back = Vec::new();
+
+        let outcome = apply_batch_with(
+            &[(t1, &b1), (t2, &b2), (t3, &b3)],
+            |op| {
+                if op.name == "UploadUserActivities" {
+                    bail!("acces refuse simule");
+                }
+                written.push(op.name);
+                Ok(())
+            },
+            |_| Ok(()),
+            |op| {
+                rolled_back.push(op.label());
+                Ok(())
+            },
+        );
+
+        assert_eq!(written, vec!["AllowTelemetry", "PublishUserActivities"]);
+        assert_eq!(rolled_back.len(), 2);
+        assert!(rolled_back[0].ends_with("PublishUserActivities"));
+        assert!(rolled_back[1].ends_with("AllowTelemetry"));
+        assert_eq!(
+            outcome,
+            BatchApplyOutcome::FailedAndRolledBack {
+                failed_tweak_id: "activity_history".to_string(),
+                error: "acces refuse simule".to_string(),
+                rollback: RollbackReport {
+                    restored_ops: 2,
+                    failed_ops: Vec::new(),
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn apply_batch_reports_partial_rollback_failures_without_aborting_cleanup() {
+        let cat = catalog();
+        let t1 = cat.iter().find(|t| t.id == "allow_telemetry").unwrap();
+        let t2 = cat.iter().find(|t| t.id == "activity_history").unwrap();
+        let b1 = fake_backup_for(t1);
+        let b2 = fake_backup_for(t2);
+
+        let outcome = apply_batch_with(
+            &[(t1, &b1), (t2, &b2)],
+            |op| {
+                if op.name == "UploadUserActivities" {
+                    bail!("echec applique");
+                }
+                Ok(())
+            },
+            |_| Ok(()),
+            |op| {
+                if op.label().ends_with("PublishUserActivities") {
+                    bail!("echec rollback");
+                }
+                Ok(())
+            },
+        );
+
+        match outcome {
+            BatchApplyOutcome::FailedAndRolledBack { rollback, .. } => {
+                assert_eq!(rollback.restored_ops, 1);
+                assert_eq!(rollback.failed_ops.len(), 1);
+                assert!(rollback.failed_ops[0].contains("PublishUserActivities"));
+            }
+            other => panic!("resultat inattendu : {other:?}"),
+        }
+    }
+
+    #[test]
+    fn apply_batch_all_applied_aggregates_reboot_flag() {
+        let cat = catalog();
+        let t1 = cat.iter().find(|t| t.id == "allow_telemetry").unwrap();
+        let t2 = cat.iter().find(|t| t.id == "diagtrack_service").unwrap();
+        let b1 = fake_backup_for(t1);
+        let b2 = fake_backup_for(t2);
+
+        let outcome = apply_batch_with(&[(t1, &b1), (t2, &b2)], |_| Ok(()), |_| Ok(()), |_| Ok(()));
+
+        assert_eq!(
+            outcome,
+            BatchApplyOutcome::AllApplied {
+                count: 2,
+                requires_reboot: true,
+            }
+        );
     }
 }

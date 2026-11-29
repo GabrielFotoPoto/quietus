@@ -13,10 +13,8 @@ use std::process::Command;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Caracteres interdits dans un chemin de tache planifiee (refus par defaut contre l'injection PowerShell).
-const FORBIDDEN_CHARS: [char; 12] = [
-    '\'', '"', '`', '$', ';', '|', '&', '<', '>', '\n', '\r', '\0',
-];
+/// Longueur maximale autorisee pour un chemin de tache planifiee.
+const MAX_TASK_PATH_LEN: usize = 260;
 
 /// Etat d'une tache planifiee du point de vue de la telemetrie.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,13 +29,34 @@ pub enum TaskStatus {
     Unknown,
 }
 
+/// Liste blanche stricte des caracteres ASCII autorises dans un chemin de tache.
+/// Exclut par construction tous les metacaracteres PowerShell, guillemets Unicode
+/// (U+2018 a U+201B), wildcards (`*`, `?`, `[`, `]`) et caracteres de controle.
+fn is_allowed_task_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, ' ' | '\\' | '-' | '_' | '.')
+}
+
 /// Valide strictement un chemin de tache planifiee avant toute interpolation PowerShell.
 pub fn validate_task_path(path: &str) -> Result<()> {
-    if !path.starts_with('\\') || path.ends_with('\\') || path.len() < 2 {
+    if path.len() < 2 || path.len() > MAX_TASK_PATH_LEN {
+        bail!(
+            "longueur de chemin de tache planifiee invalide : {}",
+            path.len()
+        );
+    }
+    if !path.starts_with('\\') || path.ends_with('\\') {
         bail!("chemin de tache planifiee invalide : {path}");
     }
-    if let Some(c) = path.chars().find(|c| FORBIDDEN_CHARS.contains(c)) {
-        bail!("caractere interdit ({c:?}) dans le chemin de tache : {path}");
+    if path.contains("\\\\") || path.contains("..") {
+        bail!("sequence interdite dans le chemin de tache : {path}");
+    }
+    if let Some(c) = path.chars().find(|&c| !is_allowed_task_char(c)) {
+        bail!("caractere non autorise ({c:?}) dans le chemin de tache : {path}");
+    }
+    for segment in path[1..].split('\\') {
+        if segment.is_empty() || segment == "." || segment.trim().is_empty() {
+            bail!("segment de chemin de tache invalide : {path}");
+        }
     }
     Ok(())
 }
@@ -63,17 +82,21 @@ fn split(path: &str) -> (&str, &str) {
     }
 }
 
-fn powershell(script: &str) -> Result<std::process::Output> {
-    let mut cmd = Command::new(powershell_executable());
-    cmd.args([
+/// Construit les arguments de `powershell.exe` sans `-ExecutionPolicy Bypass`
+/// (inutile avec `-Command` sur des cmdlets natifs et source de faux positifs EDR).
+fn powershell_args(script: &str) -> [&str; 5] {
+    [
         "-NoLogo",
         "-NoProfile",
         "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
         "-Command",
         script,
-    ]);
+    ]
+}
+
+fn powershell(script: &str) -> Result<std::process::Output> {
+    let mut cmd = Command::new(powershell_executable());
+    cmd.args(powershell_args(script));
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.output().context("lancement de PowerShell")
@@ -90,22 +113,6 @@ fn parse_state(s: &str) -> TaskStatus {
         // Ready, Running, etc.
         TaskStatus::Enabled
     }
-}
-
-/// Lit l'etat courant d'une seule tache planifiee (utilise a la sauvegarde).
-pub fn status(path: &str) -> TaskStatus {
-    if validate_task_path(path).is_err() {
-        return TaskStatus::Unknown;
-    }
-    let (folder, name) = split(path);
-    let script = format!(
-        "$ErrorActionPreference='SilentlyContinue'; (Get-ScheduledTask -TaskPath '{folder}' -TaskName '{name}').State"
-    );
-    let out = match powershell(&script) {
-        Ok(o) => o,
-        Err(_) => return TaskStatus::Unknown,
-    };
-    parse_state(String::from_utf8_lossy(&out.stdout).trim())
 }
 
 /// Lit l'etat de plusieurs taches en **un seul** lancement de PowerShell.
@@ -235,23 +242,57 @@ mod tests {
     }
 
     #[test]
-    fn security_validate_task_path_rejects_injection_and_malformed_paths() {
-        assert!(validate_task_path(r"\Microsoft\Windows\Autochk\Proxy").is_ok());
+    fn security_validate_task_path_accepts_catalog_and_valid_ascii_paths() {
+        for path in crate::tweaks::all_task_paths() {
+            assert!(
+                validate_task_path(path).is_ok(),
+                "chemin du catalogue rejete a tort : {path}"
+            );
+        }
+        assert!(validate_task_path(r"\Microsoft\Windows\Task-1_v2.0").is_ok());
+    }
 
-        for bad in [
+    #[test]
+    fn security_validate_task_path_rejects_injection_unicode_wildcards_and_bounds() {
+        let too_long = format!("\\{}", "A".repeat(MAX_TASK_PATH_LEN));
+        let unicode_quotes = [
+            "\\Microsoft\\Task\u{2018}Test",
+            "\\Microsoft\\Task\u{2019}Test",
+            "\\Microsoft\\Task\u{201A}Test",
+            "\\Microsoft\\Task\u{201B}Test",
+        ];
+
+        let mut bad_paths: Vec<&str> = vec![
             "",
             r"\",
+            r"\   ",
+            r"\Microsoft\.\Task",
             r"Microsoft\SansBackslashInitial",
             r"\Microsoft\DossierSansNom\",
+            r"\Microsoft\\DoubleBackslash",
+            r"\Microsoft\..\Windows\Task",
             r"\Microsoft\Task'; Start-Process calc; '",
             r"\Microsoft\Task$(whoami)",
+            r"\Microsoft\Task;whoami",
+            r"\Microsoft\Task$env",
+            "\\Microsoft\\Task\tCalc",
             "\\Microsoft\\Task\nCalc",
+            "\\Microsoft\\Task\rCalc",
+            "\\Microsoft\\Task\0Calc",
             r"\Microsoft\Task|Out-File",
             r"\Microsoft\Task&whoami",
-        ] {
+            r"\Microsoft\Task*",
+            r"\Microsoft\Task?",
+            r"\Microsoft\Task[0]",
+            r"\Microsoft\Task]0",
+        ];
+        bad_paths.extend(unicode_quotes);
+        bad_paths.push(&too_long);
+
+        for bad in bad_paths {
             assert!(
                 validate_task_path(bad).is_err(),
-                "le chemin malveillant ou malforme aurait du etre rejete : {bad}"
+                "le chemin malveillant ou malforme aurait du etre rejete : {bad:?}"
             );
         }
     }
@@ -264,5 +305,14 @@ mod tests {
             s.ends_with(r"System32\WindowsPowerShell\v1.0\powershell.exe")
                 || s.ends_with("System32/WindowsPowerShell/v1.0/powershell.exe")
         );
+    }
+
+    #[test]
+    fn security_powershell_args_do_not_use_execution_policy_bypass() {
+        let args = powershell_args("Get-ScheduledTask");
+        assert!(!args.contains(&"-ExecutionPolicy"));
+        assert!(!args.contains(&"Bypass"));
+        assert_eq!(args[0], "-NoLogo");
+        assert_eq!(args[3], "-Command");
     }
 }
