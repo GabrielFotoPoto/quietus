@@ -4,6 +4,8 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
 ### Interface en français accentué et dates lisibles
 - **Accents français sur l'ensemble des textes affichés (`gui.rs`, `catalog.rs`, `model.rs`, `ui_filters.rs`, `engine/`, `platform/`)** :
   - Rétablissement des accents français, ligatures (`œ`) et guillemets typographiques (`« »`) sur tous les libellés, titres, boutons, infobulles, badges d'état/risque/effet, barre d'état, fenêtres de confirmation et de restauration, descriptions/impacts/remarques MCO du catalogue et messages d'erreur utilisateur.
@@ -14,13 +16,11 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 - **Dates lisibles et statuts de session en français (`ui_filters.rs`, `model.rs`, `gui.rs`)** :
   - Ajout de la fonction pure `date_lisible` (format `"13/10/2026 à 21:39"` sans secondes, nanosecondes ni fuseau) prenant en charge les deux formats stockés dans `created` (`"YYYY-MM-DD HH:MM:SS"` local et RFC 3339 avec fuseau converti en heure locale) et renvoyant le texte brut en cas de format invalide sans jamais planter. Format JSON des sauvegardes inchangé pour la rétrocompatibilité.
   - Remplacement de l'affichage technique `[v1 Completed]` par `SessionStatus::label` en français (`"terminée"`, `"partielle"`, `"annulée"`, `"en attente"`), sans mention de version du format JSON.
-- **Vérifié / Non vérifié sur un vrai Windows 11** :
-  - **Vérifié** : `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings` (Linux et cible croisée `x86_64-pc-windows-gnu`), suite complète de tests unitaires et de sécurité (`cargo test --locked`), compilation release `x86_64-pc-windows-gnu` sous le seuil CI (4,5 Mio), audits de code (0 tiret `U+2014`/`U+2013`, 0 `powershell` dans `src/`, 0 `unwrap()`/`expect()` hors tests) et présence binaire des glyphes dans les polices par défaut d'`egui`.
-  - **Non vérifié sur un vrai Windows 11** : rendu visuel effectif des accents et des fenêtres dans un vrai bureau Windows 11 (DPI/polices système), conversion d'heure locale réelle sous fuseau Windows pour d'anciennes sauvegardes RFC 3339, affichage du libellé accentué du point de restauration système dans l'outil Windows, et tests manuels Win32 réels (SCM, registre, Task Scheduler, `SRSetRestorePointW`).
-
-## [0.6.0-rc1] - 2026-11-29
-
-> Pre-version (release candidate) destinee aux tests reels en VM Windows 11 avant la publication finale `0.6.0`.
+- **Documentation** :
+  - Ajout de 3 captures d'écran de l'interface dans `docs/screenshots/` (écran principal, fenêtre de confirmation, fenêtre de restauration) intégrées à `README.md`, vérifiées sans donnée personnelle ni métadonnée texte/EXIF.
+- **Validation** :
+  - **Vérifié en CI et en local** : `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings` (Linux et cible croisée `x86_64-pc-windows-gnu`), suite complète de tests unitaires et de sécurité (`cargo test --locked`), compilation release `x86_64-pc-windows-gnu` sous le seuil CI (4,5 Mio), audits de code (0 tiret `U+2014`/`U+2013`, 0 `powershell` dans `src/`, 0 `unwrap()`/`expect()` hors tests) et présence binaire des glyphes dans les polices par défaut d'`egui`.
+  - **Vérifié sur un vrai Windows 11** : validation en conditions réelles avec l'exécutable issu du commit `994a281` (SHA-256 `FDD0F9F5...`) - accents affichés partout dans l'interface, anciennes sauvegardes RFC 3339 affichées en heure locale (`"13/10/2026 à 21:39 - terminée"`), et pré-version `v0.6.0-rc1` validée en conditions réelles.
 
 ### Catalogue Win11 23H2-25H2 et ergonomie UI (Lot 3)
 - **Modele et detection Windows (`model.rs`, `engine/detect.rs`, `worker.rs`)** :

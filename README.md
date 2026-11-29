@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="#apercu">Apercu</a> &middot;
   <a href="#utilisation">Utilisation</a> &middot;
   <a href="#au-premier-lancement-smartscreen">SmartScreen</a> &middot;
   <a href="#developpement-vibe-coding">Vibe coding</a> &middot;
@@ -39,6 +40,17 @@ l'utilisateur **choisir** ce qu'il desactive. Chaque modification est
 - **Reversibilite** : sauvegarde automatique de l'etat anterieur (JSON local + point de restauration systeme Windows optionnel), fenetre **"Restaurer..."** permettant de choisir quelle session restaurer.
 - **Transparence** : description + impact + niveau de risque pour chaque reglage.
 - **Consentement** : rien n'est applique sans action explicite de l'utilisateur.
+
+## Apercu
+
+![Ecran principal de Quietus](docs/screenshots/accueil.png)
+*Écran principal - bandeau Édition / Build Windows, profils rapides, recherche, filtres, catalogue de 22 réglages par catégorie et panneau de détail avec remarque MCO.*
+
+![Fenetre de confirmation avant application](docs/screenshots/confirmation.png)
+*Fenêtre de confirmation - récapitulatif des réglages sélectionnés (Profil Prudent), conseil de fermeture de session et option de création d'un point de restauration système Windows.*
+
+![Fenetre de restauration d'une sauvegarde](docs/screenshots/restaurer.png)
+*Fenêtre de restauration - choix d'une session sauvegardée en heure locale, détail des réglages contenus, restauration ou suppression confirmée.*
 
 ## Utilisation
 
