@@ -34,6 +34,9 @@ pub enum RegData {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Category {
     TelemetrieCoeur,
+    IaEtAssistants,
+    RechercheEtWidgets,
+    NavigateurEdge,
     RapportsEtRetours,
     PubliciteEtPerso,
     ViePriveeUsage,
@@ -41,9 +44,12 @@ pub enum Category {
 }
 
 impl Category {
-    /// Toutes les categories, pour l'affichage des filtres.
-    pub const ALL: [Category; 5] = [
+    /// Toutes les categories, pour l'affichage et les filtres.
+    pub const ALL: [Category; 8] = [
         Category::TelemetrieCoeur,
+        Category::IaEtAssistants,
+        Category::RechercheEtWidgets,
+        Category::NavigateurEdge,
         Category::RapportsEtRetours,
         Category::PubliciteEtPerso,
         Category::ViePriveeUsage,
@@ -53,6 +59,9 @@ impl Category {
     pub fn label(self) -> &'static str {
         match self {
             Category::TelemetrieCoeur => "Telemetrie coeur",
+            Category::IaEtAssistants => "IA & assistants",
+            Category::RechercheEtWidgets => "Recherche & widgets",
+            Category::NavigateurEdge => "Navigateur Edge",
             Category::RapportsEtRetours => "Rapports & retours",
             Category::PubliciteEtPerso => "Publicite & personnalisation",
             Category::ViePriveeUsage => "Vie privee d'usage",
@@ -73,6 +82,129 @@ impl Risk {
         match self {
             Risk::Sur => "Sur",
             Risk::Modere => "Modere",
+        }
+    }
+}
+
+/// Moment auquel un reglage prend effet apres application.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Effect {
+    #[default]
+    Immediat,
+    FermetureSession,
+    Redemarrage,
+}
+
+impl Effect {
+    pub fn label(self) -> &'static str {
+        match self {
+            Effect::Immediat => "Immediat",
+            Effect::FermetureSession => "Fermeture de session",
+            Effect::Redemarrage => "Redemarrage",
+        }
+    }
+}
+
+/// Plage inclusive de numeros de build Windows sur laquelle un reglage s'applique.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuildRange {
+    pub min: Option<u32>,
+    pub max: Option<u32>,
+}
+
+impl BuildRange {
+    /// Verifie si `build` est inclus dans `[min, max]`.
+    pub fn contains(self, build: u32) -> bool {
+        if let Some(min) = self.min {
+            if build < min {
+                return false;
+            }
+        }
+        if let Some(max) = self.max {
+            if build > max {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Libelle lisible de la portee Windows pour le panneau detail.
+    pub fn label(self) -> String {
+        match (self.min, self.max) {
+            (Some(min), Some(max)) => format!("Windows 11 builds {min} a {max}"),
+            (Some(min), None) => format!("Windows 11 build {min} et suivantes"),
+            (None, Some(max)) => format!("Windows 11 jusqu'a la build {max}"),
+            (None, None) => "Toutes les versions de Windows 11".to_string(),
+        }
+    }
+}
+
+/// Informations d'edition et de build Windows lues en lecture seule dans le registre.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WindowsInfo {
+    pub edition_id: Option<String>,
+    pub display_version: Option<String>,
+    pub build_number: Option<u32>,
+}
+
+impl WindowsInfo {
+    /// Indique si l'edition Windows prend officiellement en charge `AllowTelemetry = 0` (Securite).
+    pub fn allow_telemetry_zero_supported(&self) -> bool {
+        let Some(edition) = self.edition_id.as_deref() else {
+            return false;
+        };
+        let ed = edition.trim();
+        matches!(
+            ed,
+            "Enterprise"
+                | "EnterpriseN"
+                | "EnterpriseS"
+                | "EnterpriseSN"
+                | "EnterpriseEval"
+                | "EnterpriseSEval"
+                | "Education"
+                | "EducationN"
+                | "IoTEnterprise"
+                | "IoTEnterpriseS"
+                | "IoTEnterpriseK"
+                | "IoTEnterpriseSK"
+        ) || ed.starts_with("Server")
+    }
+
+    /// Libelle synthetique affiche dans le bandeau superieur.
+    pub fn summary_label(&self) -> String {
+        if self.edition_id.is_none()
+            && self.display_version.is_none()
+            && self.build_number.is_none()
+        {
+            return "Edition Windows non detectee".to_string();
+        }
+        let mut out = match self.build_number {
+            Some(b) if b < 22000 => String::from("Windows"),
+            _ => String::from("Windows 11"),
+        };
+        if let Some(ed) = self.edition_id.as_deref() {
+            out.push(' ');
+            out.push_str(ed);
+        }
+        if let Some(ver) = self.display_version.as_deref() {
+            out.push(' ');
+            out.push_str(ver);
+        }
+        if let Some(b) = self.build_number {
+            out.push_str(&format!(" (build {b})"));
+        }
+        out
+    }
+
+    /// Message d'information adapte a l'edition concernant `AllowTelemetry` et le MCO.
+    pub fn telemetry_banner_message(&self) -> String {
+        if self.allow_telemetry_zero_supported() {
+            "Point MCO (Enterprise/Education/Server) : AllowTelemetry = 0 (Securite) est pris en charge mais peut couper les rapports Windows Update for Business, Autopatch et Endpoint Analytics (qui exigent au moins 1)."
+                .to_string()
+        } else {
+            "Note Famille/Pro : Windows ramene AllowTelemetry = 0 (Securite) au niveau 1 (Requis) sur les editions Famille et Pro. Desactiver le service DiagTrack complete la mesure."
+                .to_string()
         }
     }
 }
@@ -109,10 +241,14 @@ pub enum Action {
 /// Etat courant d'un reglage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TweakState {
-    /// La telemetrie est deja desactivee.
+    /// La telemetrie est deja entierement desactivee.
     Disabled,
     /// La telemetrie est active.
     Enabled,
+    /// Reglage multi-operations partiellement desactive.
+    Partial,
+    /// Reglage non applicable a la build Windows detectee.
+    NotApplicable,
     /// Impossible de lire l'etat (ou chargement en cours).
     Unknown,
 }
@@ -128,8 +264,23 @@ pub struct Tweak {
     pub description: &'static str,
     /// Ce que sa desactivation implique concretement pour l'utilisateur.
     pub impact: &'static str,
-    pub requires_reboot: bool,
+    /// Remarque MCO (maintien en condition operationnelle) affichee si pertinente.
+    pub mco_note: Option<&'static str>,
+    pub effect: Effect,
+    /// Plage de builds Windows ciblee (`None` = toutes les builds Windows 11).
+    pub applies_to: Option<BuildRange>,
     pub action: Action,
+}
+
+impl Tweak {
+    /// Indique si le reglage est applicable a la build Windows donnee.
+    /// Si `build` est `None`, retourne `true` par defaut.
+    pub fn is_applicable(&self, build: Option<u32>) -> bool {
+        match (self.applies_to, build) {
+            (Some(range), Some(b)) => range.contains(b),
+            _ => true,
+        }
+    }
 }
 
 /// Statut final d'une session de sauvegarde.

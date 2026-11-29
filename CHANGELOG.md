@@ -4,6 +4,17 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 
 ## [Unreleased]
 
+### Catalogue Win11 23H2-25H2 et ergonomie UI (Lot 3)
+- **Modele et detection Windows (`model.rs`, `engine/detect.rs`, `worker.rs`)** :
+  - Ajout de 3 nouvelles categories (`IaEtAssistants`, `RechercheEtWidgets`, `NavigateurEdge`), du type `Effect` (`Immediat`, `FermetureSession`, `Redemarrage`), de `BuildRange` / `Tweak::is_applicable`, des etats `TweakState::Partial` et `TweakState::NotApplicable`, et des remarques MCO.
+  - Lecture en lecture seule de `WindowsInfo` (`EditionID`, `DisplayVersion`, `CurrentBuildNumber` depuis `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`) transmise a l'interface par le thread de travail (`Event::Refreshed`), avec avertissement adapte `AllowTelemetry` / MCO selon l'edition.
+  - Garde de securite dans `engine::apply::apply_selection` : tout reglage non applicable a la build detectee est ignore avant capture et ecriture (0 ecriture systeme).
+- **Catalogue etendu a 22 reglages Windows 11 23H2-25H2 (`catalog.rs`)** : ajout de 7 reglages de strategie 100 % reversibles et automatiquement couverts par la liste blanche (`copilot_policy` 23H2, `recall_snapshots` 24H2+, `click_to_do` 24H2+, `widgets`, `start_web_search`, `search_highlights`, `edge_telemetry` sans toucher `DiagnosticData`).
+- **Ergonomie UI validee (`gui.rs`, `ui_filters.rs`)** :
+  - Module pur `ui_filters.rs` decouple d'`egui` (filtrage, profils, apercu technique) couvert par tests unitaires.
+  - Bandeau Edition / Build Windows masquable, 3 boutons de profil (`Profil Prudent`, `Profil Complet`, `Tout decocher`), recherche plein texte (nom, id, cles registre, services, taches) et filtres par categorie, etat et risque avec compteur.
+  - Panneau detail enrichi (risque, effet, portee Windows, remarque MCO, **Apercu technique** depliable), reglages `Non applicable` grises et verrouilles, libelle clair "Arreter apres le reglage en cours" et confirmation explicite avant suppression d'une sauvegarde.
+
 ### Architecture, Win32 natif et UI asynchrone (Lot 2)
 - **Decoupage en briques / traits (`ports`, `catalog`, `engine`, `platform`, `worker`)** : separation nette entre le moteur metier pur (`detect`, `backup`, `apply`, `sessions`) et la couche OS via des traits `Send + Sync` (`RegistryStore`, `ServiceController`, `TaskScheduler`, `RestorePointProvider`), testable a 100 % en memoire avec mocks et injection de pannes.
 - **Suppression totale de PowerShell et passage 100 % Win32 natif (`windows = "0.62"`)** :

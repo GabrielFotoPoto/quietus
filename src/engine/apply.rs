@@ -8,7 +8,7 @@
 
 use crate::catalog;
 use crate::engine::{backup, sessions};
-use crate::model::{Action, OpBackup, SessionStatus, Tweak, TweakBackup};
+use crate::model::{Action, Effect, OpBackup, SessionStatus, Tweak, TweakBackup};
 use crate::ports::{Ports, RpOutcome};
 use anyhow::{bail, Result};
 use std::collections::HashMap;
@@ -21,6 +21,8 @@ pub struct ApplyRequest<'a> {
     pub catalog: &'a [Tweak],
     pub backup_dir: &'a Path,
     pub create_restore_point: bool,
+    /// Numero de build Windows detecte (`None` = inconnu, tous les reglages autorises).
+    pub build_number: Option<u32>,
 }
 
 /// Resultat du rollback LIFO des operations partielles d'un reglage en echec.
@@ -42,7 +44,8 @@ pub struct FailedTweak {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ApplyReport {
     pub applied_ids: Vec<String>,
-    pub requires_reboot: bool,
+    pub skipped_not_applicable: Vec<String>,
+    pub max_effect: Effect,
     pub backup_path: Option<PathBuf>,
     pub restore_point: Option<RpOutcome>,
     pub restore_point_error: Option<String>,
@@ -130,6 +133,7 @@ fn apply_single_tweak(
 }
 
 /// Applique la selection de reglages via `Ports` en garantissant :
+/// filtrage strict des reglages non applicables a la build Windows detectee,
 /// capture prealable, ecriture atomique de session avant toute ecriture systeme,
 /// annulation cooperative entre deux reglages et rollback LIFO du reglage en echec.
 pub fn apply_selection(
@@ -142,8 +146,25 @@ pub fn apply_selection(
         return Ok(ApplyReport::default());
     }
 
+    // 0. Securite : ne jamais ecrire un reglage non applicable a la build detectee.
+    let mut applicable = Vec::with_capacity(req.tweaks.len());
+    let mut skipped_not_applicable = Vec::new();
+    for &tweak in req.tweaks {
+        if tweak.is_applicable(req.build_number) {
+            applicable.push(tweak);
+        } else {
+            skipped_not_applicable.push(tweak.id.to_string());
+        }
+    }
+    if applicable.is_empty() {
+        return Ok(ApplyReport {
+            skipped_not_applicable,
+            ..ApplyReport::default()
+        });
+    }
+
     // 1. Capture prealable complete avant toute ecriture systeme ou disque.
-    let backups = capture_all(ports, req.tweaks)?;
+    let backups = capture_all(ports, &applicable)?;
 
     // 2. Ecriture atomique de la session sur disque AVANT la premiere ecriture systeme.
     let (backup_path, mut session) =
@@ -169,14 +190,14 @@ pub fn apply_selection(
     }
 
     // 4. Application reglage par reglage avec annulation cooperative et rollback du reglage N.
-    let total = req.tweaks.len();
+    let total = applicable.len();
     let mut applied_ids = Vec::new();
     let mut final_backups = Vec::new();
-    let mut requires_reboot = false;
+    let mut max_effect = Effect::Immediat;
     let mut cancelled = false;
     let mut failed = None;
 
-    for (idx, (&tweak, tb)) in req.tweaks.iter().zip(&backups).enumerate() {
+    for (idx, (&tweak, tb)) in applicable.iter().zip(&backups).enumerate() {
         if cancel.load(Ordering::Acquire) {
             cancelled = true;
             break;
@@ -188,7 +209,7 @@ pub fn apply_selection(
             Ok(()) => {
                 applied_ids.push(tweak.id.to_string());
                 final_backups.push(tb.clone());
-                requires_reboot |= tweak.requires_reboot;
+                max_effect = max_effect.max(tweak.effect);
             }
             Err(err) => {
                 let rollback = rollback_ops_lifo(ports, &current_ops, req.catalog);
@@ -241,7 +262,8 @@ pub fn apply_selection(
 
     Ok(ApplyReport {
         applied_ids,
-        requires_reboot,
+        skipped_not_applicable,
+        max_effect,
         backup_path: final_path,
         restore_point: rp_outcome,
         restore_point_error,
@@ -288,6 +310,7 @@ mod tests {
             catalog: &cat,
             backup_dir: &dir,
             create_restore_point: true,
+            build_number: None,
         };
         let cancel = AtomicBool::new(false);
         let res = apply_selection(&fake.ports(), &req, &cancel, &mut |_, _, _| {});
@@ -322,6 +345,7 @@ mod tests {
             catalog: &cat,
             backup_dir: &dir,
             create_restore_point: false,
+            build_number: None,
         };
         let cancel = AtomicBool::new(false);
         let report = apply_selection(&fake.ports(), &req, &cancel, &mut |_, _, _| {})
@@ -406,6 +430,7 @@ mod tests {
             catalog: &cat,
             backup_dir: &dir,
             create_restore_point: true,
+            build_number: None,
         };
         let cancel = AtomicBool::new(false);
         let report =
@@ -498,6 +523,7 @@ mod tests {
             catalog: &cat,
             backup_dir: &dir,
             create_restore_point: false,
+            build_number: None,
         };
         let report = apply_selection(&fake.ports(), &req, &cancel, &mut |idx, _, _| {
             if idx == 1 {
@@ -531,6 +557,7 @@ mod tests {
                 catalog: &cat,
                 backup_dir: &dir,
                 create_restore_point: true,
+                build_number: None,
             };
             let report = apply_selection(&fake.ports(), &req, &cancel, &mut |_, _, _| {})
                 .expect("apply ok malgre RP ignore/desactive");
@@ -540,6 +567,216 @@ mod tests {
             assert_eq!(fake.rp.events().len(), 1);
             assert!(fake.rp.events()[0].starts_with("begin:"));
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn security_apply_skips_not_applicable_tweaks_with_zero_writes() {
+        let dir = temp_dir("skip_na");
+        let cat = catalog::catalog();
+        let copilot = cat.iter().find(|t| t.id == "copilot_policy").unwrap();
+        let recall = cat.iter().find(|t| t.id == "recall_snapshots").unwrap();
+        let click = cat.iter().find(|t| t.id == "click_to_do").unwrap();
+        let cancel = AtomicBool::new(false);
+
+        // Sur build 26100 (24H2), copilot_policy seul -> 0 ecriture, 0 session, 0 point de restauration.
+        let fake = FakePorts::new();
+        let req = ApplyRequest {
+            tweaks: &[copilot],
+            catalog: &cat,
+            backup_dir: &dir,
+            create_restore_point: true,
+            build_number: Some(26100),
+        };
+        let report =
+            apply_selection(&fake.ports(), &req, &cancel, &mut |_, _, _| {}).expect("skip seul");
+        assert!(report.applied_ids.is_empty());
+        assert_eq!(report.skipped_not_applicable, vec!["copilot_policy"]);
+        assert!(report.backup_path.is_none());
+        assert!(fake.all_writes().is_empty());
+
+        // Sur build 22631 (23H2), selection mixte [copilot, recall, click] -> seul copilot applique.
+        let fake2 = FakePorts::new();
+        let req2 = ApplyRequest {
+            tweaks: &[copilot, recall, click],
+            catalog: &cat,
+            backup_dir: &dir,
+            create_restore_point: false,
+            build_number: Some(22631),
+        };
+        let report2 =
+            apply_selection(&fake2.ports(), &req2, &cancel, &mut |_, _, _| {}).expect("mixte");
+        assert_eq!(report2.applied_ids, vec!["copilot_policy"]);
+        assert_eq!(
+            report2.skipped_not_applicable,
+            vec!["recall_snapshots", "click_to_do"]
+        );
+        assert_eq!(report2.max_effect, Effect::FermetureSession);
+        assert_eq!(
+            fake2.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI",
+                "DisableAIDataAnalysis"
+            ),
+            None
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn roundtrip_capture_apply_restore_for_all_7_new_win11_tweaks() {
+        let dir = temp_dir("win11_7_roundtrip");
+        let cat = catalog::catalog();
+        let ids = [
+            "copilot_policy",
+            "recall_snapshots",
+            "click_to_do",
+            "widgets",
+            "start_web_search",
+            "search_highlights",
+            "edge_telemetry",
+        ];
+        let tweaks: Vec<&Tweak> = ids
+            .iter()
+            .map(|id| cat.iter().find(|t| t.id == *id).expect("tweak present"))
+            .collect();
+
+        let fake = FakePorts::new();
+        // Une valeur pre-existante pour verifier le retour a l'etat initial vs suppression
+        fake.reg.set(
+            Hive::Hklm,
+            r"SOFTWARE\Policies\Microsoft\Dsh",
+            "AllowNewsAndInterests",
+            RegData::Dword(1),
+        );
+
+        let req = ApplyRequest {
+            tweaks: &tweaks,
+            catalog: &cat,
+            backup_dir: &dir,
+            create_restore_point: false,
+            build_number: None,
+        };
+        let cancel = AtomicBool::new(false);
+        let report =
+            apply_selection(&fake.ports(), &req, &cancel, &mut |_, _, _| {}).expect("apply 7");
+        assert_eq!(report.applied_ids.len(), 7);
+        assert_eq!(report.max_effect, Effect::FermetureSession);
+
+        // Verification des valeurs ecrites
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hkcu,
+                r"Software\Policies\Microsoft\Windows\WindowsCopilot",
+                "TurnOffWindowsCopilot"
+            ),
+            Some(RegData::Dword(1))
+        );
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI",
+                "DisableAIDataAnalysis"
+            ),
+            Some(RegData::Dword(1))
+        );
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI",
+                "DisableClickToDo"
+            ),
+            Some(RegData::Dword(1))
+        );
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Dsh",
+                "AllowNewsAndInterests"
+            ),
+            Some(RegData::Dword(0))
+        );
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hkcu,
+                r"Software\Policies\Microsoft\Windows\Explorer",
+                "DisableSearchBoxSuggestions"
+            ),
+            Some(RegData::Dword(1))
+        );
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Windows\Windows Search",
+                "EnableDynamicContentInWSB"
+            ),
+            Some(RegData::Dword(0))
+        );
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Edge",
+                "PersonalizationReportingEnabled"
+            ),
+            Some(RegData::Dword(0))
+        );
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Edge",
+                "UserFeedbackAllowed"
+            ),
+            Some(RegData::Dword(0))
+        );
+
+        // Restauration complete avec validation liste blanche
+        let path = report.backup_path.expect("session creee");
+        let loaded = sessions::load_session_file(&path).expect("relecture");
+        let r_report = backup::restore_session(
+            &fake.ports(),
+            &loaded.session,
+            &cat,
+            &cancel,
+            &mut |_, _, _| {},
+        );
+        assert!(r_report.errors.is_empty(), "erreurs: {:?}", r_report.errors);
+        assert_eq!(r_report.restored_count, 7);
+
+        // Valeur pre-existante retablie a 1, valeurs initialement absentes supprimees
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Dsh",
+                "AllowNewsAndInterests"
+            ),
+            Some(RegData::Dword(1))
+        );
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI",
+                "DisableAIDataAnalysis"
+            ),
+            None
+        );
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Edge",
+                "PersonalizationReportingEnabled"
+            ),
+            None
+        );
+        assert_eq!(
+            fake.reg.get(
+                Hive::Hklm,
+                r"SOFTWARE\Policies\Microsoft\Edge",
+                "UserFeedbackAllowed"
+            ),
+            None
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

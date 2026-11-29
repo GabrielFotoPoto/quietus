@@ -49,14 +49,13 @@ les reglages au niveau machine.
 quietus.exe
 ```
 
-Une fenetre s'ouvre : les reglages sont regroupes par categorie dans des sections
-repliables (chacune avec un etat et des boutons **Tout cocher / decocher**), et le
-detail du reglage selectionne s'affiche a droite. Cochez ce que vous voulez
-desactiver puis cliquez sur **Appliquer la selection** : une fenetre recapitule la
-liste avant confirmation (avec option de creer un point de restauration systeme
-Windows). Le bouton **Restaurer...** permet de choisir une sauvegarde anterieure
-pour remettre ses reglages a leur etat initial ou de supprimer d'anciennes
-sauvegardes.
+Une fenetre s'ouvre avec :
+- Un **bandeau Edition / Build Windows** masquable affichant la version detectee et la note de prise en charge d'`AllowTelemetry` / MCO.
+- Trois **profils rapides** (**Profil Prudent**, **Profil Complet**, **Tout decocher**) pour pre-selectionner les reglages applicables non encore desactives.
+- Une **barre de recherche et de filtres** (texte libre sur nom, id, cle registre, service ou tache ; filtres par **Categorie**, **Etat** et **Risque**).
+- Les **22 reglages** regroupes en 8 categories repliables (les reglages incompatibles avec la build Windows courante sont grises et marques **Non applicable**), avec le panneau de detail a droite incluant l'effet attendu (`Immediat` / `Fermeture de session` / `Redemarrage`), la portee Windows, les remarques MCO et un **Apercu technique** depliable listant chaque cle registre, service ou tache.
+
+Cochez ce que vous voulez desactiver puis cliquez sur **Appliquer la selection** : une fenetre recapitule la liste avant confirmation (avec option de creer un point de restauration systeme Windows). Le bouton **Restaurer...** permet de choisir une sauvegarde anterieure pour remettre ses reglages a leur etat initial ou de supprimer d'anciennes sauvegardes apres confirmation.
 
 Les sauvegardes sont ecrites dans `%LOCALAPPDATA%\Quietus\backups`.
 
@@ -64,46 +63,56 @@ Les sauvegardes sont ecrites dans `%LOCALAPPDATA%\Quietus\backups`.
 
 Le binaire n'est **pas signe numeriquement**. Au premier lancement apres
 telechargement, Microsoft Defender **SmartScreen** affiche un avertissement
-? Windows a protege votre PC / Editeur inconnu ?. C'est normal pour un outil
+"Windows a protege votre PC / Editeur inconnu". C'est normal pour un outil
 open-source non signe ; le code source est public dans ce depot.
 
 Deux facons de passer l'avertissement :
 
 - **Debloquer le fichier** (recommande) : clic droit sur `quietus.exe` ->
-  **Proprietes** -> cocher **? Debloquer ?** -> **OK**. Ou en PowerShell :
+  **Proprietes** -> cocher **"Debloquer"** -> **OK**. Ou en PowerShell :
   ```powershell
   Unblock-File .\quietus.exe
   ```
 - **Executer quand meme** : sur l'ecran SmartScreen, cliquer sur
-  **? Informations complementaires ?** puis **? Executer quand meme ?**.
+  **"Informations complementaires"** puis **"Executer quand meme"**.
 
 L'invite **administrateur** (UAC) jaune qui suit est, elle, **voulue** : l'outil
 a besoin des droits machine pour certains reglages.
 
 ## Portee et architecture
 
-Reglages de niveau **Sur** et **Modere**, tous reversibles, appliques par des
-appels **Win32 / COM natifs** (aucun appel `powershell.exe` ni shell externe) :
-- **Registre (`winreg`)** : AllowTelemetry, rapports d'erreurs (WER), feedback,
-  identifiant de publicite, experiences personnalisees, suggestions du menu
-  Demarrer, historique d'activite, suivi des lancements d'apps, personnalisation
-  de la saisie, localisation.
+Catalogue de **22 reglages** de niveau **Sur** et **Modere** repartis en 8 categories
+(**Telemetrie coeur**, **IA & assistants**, **Recherche & widgets**, **Navigateur Edge**,
+**Rapports & retours**, **Publicite & personnalisation**, **Vie privee d'usage**,
+**Localisation**), tous reversibles et appliques par des appels **Win32 / COM natifs**
+(aucun appel `powershell.exe` ni shell externe) :
+- **Registre (`winreg`)** : AllowTelemetry, Copilot 23H2, Recall (captures, 24H2+),
+  Click to Do (24H2+), Widgets, recherche web Bing dans Demarrer, Points forts de la
+  recherche, Edge (retours et personnalisation, sans toucher `DiagnosticData`),
+  rapports d'erreurs (WER), feedback, identifiant de publicite, experiences
+  personnalisees, suggestions du menu Demarrer, historique d'activite, suivi des
+  lancements d'apps, personnalisation de la saisie, localisation.
 - **Services Windows (`SCM` natif)** : arret immediat et desactivation de
   `DiagTrack` et `dmwappushservice` (sans redemarrage requis), avec sauvegarde et
   restauration du type de demarrage, du mode differe et de l'etat d'execution.
 - **Taches planifiees (COM Task Scheduler 2.0)** : taches CEIP, compatibilite et
   feedback SIUF.
+- **Detection edition / build Windows** : filtrage par plage de builds (`BuildRange`),
+  etat `Non applicable` et refus defensif cote moteur si un reglage ne s'applique pas
+  a la build detectee.
 - **Points de restauration (`SRSetRestorePointW`)** : creation optionnelle avant
   application dans le respect de la limite native Windows de 24 h (aucune
   modification de `SystemRestoreCreationFrequency`).
 - **Interface asynchrone (`egui` / thread de travail dedie)** : demarrage non
   bloquant, progression en direct, verrouillage des controles pendant les
-  operations et annulation cooperative entre deux reglages.
+  operations, profils rapides, recherche/filtres, apercu technique depliable et
+  annulation cooperative entre deux reglages.
 
-> **Note d'honnetete** : sur une edition **Pro**, la cle `AllowTelemetry` ne
-> descend pas officiellement a zero (socle "Requis" maintenu par Microsoft) ;
-> l'arret et la desactivation du service DiagTrack completent neanmoins fortement
-> la mesure.
+> **Note d'honnetete** : sur une edition **Famille** ou **Pro**, la cle `AllowTelemetry = 0`
+> est ramenee par Windows au niveau `1` (Requis) ; l'arret et la desactivation du service
+> `DiagTrack` completent neanmoins fortement la mesure. Sur **Enterprise / Education / Server**,
+> la valeur `0` est prise en charge mais peut couper les rapports Windows Update for Business,
+> Autopatch et Endpoint Analytics (qui exigent au moins `1`).
 
 ## Compilation et tests
 

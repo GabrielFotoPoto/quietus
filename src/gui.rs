@@ -4,16 +4,24 @@
 use crate::catalog;
 use crate::engine::apply::ApplyReport;
 use crate::engine::backup::RestoreReport;
-use crate::model::{BackupEntry, Category, Tweak, TweakState};
+use crate::model::{BackupEntry, Category, Effect, Risk, Tweak, TweakState, WindowsInfo};
 use crate::platform;
 use crate::ports::RpOutcome;
+use crate::ui_filters::{
+    technical_preview_lines, FilterCriteria, Profile, RiskFilter, StateFilter,
+};
 use crate::worker::{Event, Job, WorkerHandle};
 use eframe::egui;
 use egui::Color32;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+const GREEN: Color32 = Color32::from_rgb(80, 180, 80);
 const ORANGE: Color32 = Color32::from_rgb(210, 170, 60);
+const AMBER: Color32 = Color32::from_rgb(230, 130, 50);
+const RED: Color32 = Color32::from_rgb(220, 80, 80);
+const MUTED: Color32 = Color32::from_rgb(135, 135, 135);
 const SLOW_WARNING_SECS: u64 = 120;
 
 struct Row {
@@ -71,6 +79,9 @@ pub struct QuietusApp {
     focused: usize,
     status: String,
     elevated: bool,
+    windows_info: WindowsInfo,
+    show_os_banner: bool,
+    filters: FilterCriteria,
     busy: Option<BusyState>,
     confirm_open: bool,
     create_restore_point: bool,
@@ -78,6 +89,7 @@ pub struct QuietusApp {
     backups_list: Vec<BackupEntry>,
     backup_warnings: Vec<String>,
     selected_backup: usize,
+    confirm_delete_backup: Option<PathBuf>,
 }
 
 impl QuietusApp {
@@ -102,6 +114,9 @@ impl QuietusApp {
             focused: 0,
             status: "Chargement des etats en cours...".into(),
             elevated: true,
+            windows_info: WindowsInfo::default(),
+            show_os_banner: true,
+            filters: FilterCriteria::default(),
             busy: Some(BusyState::new(BusyKind::Refresh)),
             confirm_open: false,
             create_restore_point: true,
@@ -109,6 +124,7 @@ impl QuietusApp {
             backups_list: Vec::new(),
             backup_warnings: Vec::new(),
             selected_backup: 0,
+            confirm_delete_backup: None,
         }
     }
 
@@ -122,16 +138,40 @@ impl QuietusApp {
         }
     }
 
-    fn set_category(&mut self, cat: Category, selected: bool) {
-        for r in &mut self.rows {
-            if r.tweak.category == cat {
-                r.selected = selected;
+    fn apply_profile(&mut self, profile: Profile) {
+        for row in &mut self.rows {
+            row.selected = profile.selects(&row.tweak, row.state);
+        }
+        let n = self.selected_count();
+        self.status = match profile {
+            Profile::Prudent => format!("Profil Prudent applique : {n} reglage(s) selectionne(s)."),
+            Profile::Complet => format!("Profil Complet applique : {n} reglage(s) selectionne(s)."),
+            Profile::Aucun => "Selection videe.".into(),
+        };
+    }
+
+    fn set_visible_category(&mut self, cat: Category, selected: bool) {
+        for row in &mut self.rows {
+            if row.tweak.category == cat
+                && row.state != TweakState::NotApplicable
+                && self.filters.matches(&row.tweak, row.state)
+            {
+                row.selected = selected;
             }
         }
     }
 
     fn selected_count(&self) -> usize {
         self.rows.iter().filter(|r| r.selected).count()
+    }
+
+    fn visible_indices(&self) -> Vec<usize> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| self.filters.matches(&r.tweak, r.state))
+            .map(|(idx, _)| idx)
+            .collect()
     }
 
     fn tweak_name_by_id<'a>(&'a self, id: &'a str) -> &'a str {
@@ -145,14 +185,22 @@ impl QuietusApp {
     fn apply_states(&mut self, states: Vec<TweakState>) {
         for (row, state) in self.rows.iter_mut().zip(states) {
             row.state = state;
+            if state == TweakState::NotApplicable {
+                row.selected = false;
+            }
         }
     }
 
     fn handle_event(&mut self, event: Event) {
         match event {
-            Event::Refreshed { states, elevated } => {
+            Event::Refreshed {
+                states,
+                elevated,
+                windows_info,
+            } => {
                 self.apply_states(states);
                 self.elevated = elevated;
+                self.windows_info = windows_info;
                 self.busy = None;
                 self.status = "Etats actualises.".into();
             }
@@ -184,6 +232,7 @@ impl QuietusApp {
             }
             Event::SessionsLoaded(res) => {
                 self.busy = None;
+                self.confirm_delete_backup = None;
                 match res {
                     Ok(list) => {
                         self.backup_warnings = list.warnings;
@@ -221,6 +270,7 @@ impl QuietusApp {
             }
             Event::BackupDeleted { path, result } => {
                 self.busy = None;
+                self.confirm_delete_backup = None;
                 match result {
                     Ok(()) => {
                         if let Some(pos) = self.backups_list.iter().position(|e| e.path == path) {
@@ -255,7 +305,7 @@ impl QuietusApp {
         let tweak_ids: Vec<String> = self
             .rows
             .iter()
-            .filter(|r| r.selected)
+            .filter(|r| r.selected && r.state != TweakState::NotApplicable)
             .map(|r| r.tweak.id.to_string())
             .collect();
         if tweak_ids.is_empty() {
@@ -272,6 +322,326 @@ impl QuietusApp {
         );
     }
 
+    fn render_top_panel(&mut self, ctx: &egui::Context, idle: bool, visible_count: usize) {
+        egui::TopBottomPanel::top("top").show(ctx, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.heading("Quietus");
+                ui.label("- telemetrie Windows 11 sous votre controle");
+            });
+
+            if !self.elevated {
+                ui.colored_label(
+                    RED,
+                    "Droits administrateur manquants : les reglages machine echoueront. Relancez en administrateur.",
+                );
+            }
+
+            if self.show_os_banner {
+                ui.add_space(2.0);
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new(self.windows_info.summary_label()).strong());
+                            ui.small(self.windows_info.telemetry_banner_message());
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                            if ui.small_button("Fermer").clicked() {
+                                self.show_os_banner = false;
+                            }
+                        });
+                    });
+                });
+            }
+
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Profils :").strong());
+                if ui
+                    .add_enabled(idle, egui::Button::new("Profil Prudent"))
+                    .on_hover_text(
+                        "Selectionne tous les reglages Sur, applicables et non encore desactives.",
+                    )
+                    .clicked()
+                {
+                    self.apply_profile(Profile::Prudent);
+                }
+                if ui
+                    .add_enabled(idle, egui::Button::new("Profil Complet"))
+                    .on_hover_text(
+                        "Selectionne tous les reglages Sur et Modere, applicables et non encore desactives.",
+                    )
+                    .clicked()
+                {
+                    self.apply_profile(Profile::Complet);
+                }
+                if ui
+                    .add_enabled(idle, egui::Button::new("Tout decocher"))
+                    .clicked()
+                {
+                    self.apply_profile(Profile::Aucun);
+                }
+                ui.separator();
+                ui.label(format!(
+                    "{visible_count} / {} reglages affiches",
+                    self.rows.len()
+                ));
+            });
+
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Recherche :");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.filters.query)
+                        .desired_width(240.0)
+                        .hint_text("Nom, id, cle registre, service, tache..."),
+                );
+                if ui
+                    .add_enabled(!self.filters.query.is_empty(), egui::Button::new("Effacer"))
+                    .clicked()
+                {
+                    self.filters.query.clear();
+                }
+
+                let cat_label = self
+                    .filters
+                    .category
+                    .map(Category::label)
+                    .unwrap_or("Toutes");
+                egui::ComboBox::from_id_salt("filter_category")
+                    .selected_text(format!("Categorie : {cat_label}"))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.filters.category, None, "Toutes");
+                        for cat in Category::ALL {
+                            ui.selectable_value(
+                                &mut self.filters.category,
+                                Some(cat),
+                                cat.label(),
+                            );
+                        }
+                    });
+
+                egui::ComboBox::from_id_salt("filter_state")
+                    .selected_text(format!("Etat : {}", self.filters.state.label()))
+                    .show_ui(ui, |ui| {
+                        for st in StateFilter::ALL {
+                            ui.selectable_value(&mut self.filters.state, st, st.label());
+                        }
+                    });
+
+                egui::ComboBox::from_id_salt("filter_risk")
+                    .selected_text(format!("Risque : {}", self.filters.risk.label()))
+                    .show_ui(ui, |ui| {
+                        for rk in RiskFilter::ALL {
+                            ui.selectable_value(&mut self.filters.risk, rk, rk.label());
+                        }
+                    });
+
+                if self.filters.is_active() && ui.button("Reinitialiser").clicked() {
+                    self.filters.reset();
+                }
+            });
+            ui.add_space(4.0);
+        });
+    }
+
+    fn render_bottom_panel(&mut self, ctx: &egui::Context, idle: bool) {
+        egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let n = self.selected_count();
+                if ui
+                    .add_enabled(
+                        idle,
+                        egui::Button::new(format!("Appliquer la selection ({n})")),
+                    )
+                    .clicked()
+                {
+                    if n > 0 {
+                        self.confirm_open = true;
+                    } else {
+                        self.status = "Rien de selectionne.".into();
+                    }
+                }
+                if ui
+                    .add_enabled(idle, egui::Button::new("Restaurer..."))
+                    .clicked()
+                {
+                    self.start_job(BusyKind::LoadSessions, Job::LoadSessions);
+                }
+                if ui
+                    .add_enabled(idle, egui::Button::new("Rafraichir les etats"))
+                    .clicked()
+                {
+                    self.start_job(BusyKind::Refresh, Job::Refresh);
+                }
+
+                if let Some(busy) = &mut self.busy {
+                    ui.separator();
+                    ui.spinner();
+                    let label = match &busy.progress {
+                        Some((cur, tot, name)) => format!("{cur}/{tot} - {name}"),
+                        None => busy.kind.label().to_string(),
+                    };
+                    ui.label(label);
+                    if busy.kind.is_cancellable() {
+                        let btn_text = if busy.cancel_requested {
+                            "Arret demande..."
+                        } else {
+                            "Arreter apres le reglage en cours"
+                        };
+                        if ui
+                            .add_enabled(!busy.cancel_requested, egui::Button::new(btn_text))
+                            .clicked()
+                        {
+                            busy.cancel_requested = true;
+                            self.worker.request_cancel();
+                        }
+                    }
+                }
+            });
+
+            if let Some(busy) = &self.busy {
+                let elapsed = busy.started_at.elapsed().as_secs();
+                if elapsed >= SLOW_WARNING_SECS {
+                    ui.colored_label(
+                        ORANGE,
+                        format!(
+                            "Operation toujours en cours ({elapsed} s)... Windows peut prendre du temps sur certains services ou points de restauration."
+                        ),
+                    );
+                }
+            }
+
+            ui.add_space(2.0);
+            ui.label(&self.status);
+            ui.add_space(4.0);
+        });
+    }
+
+    fn render_detail_panel(&self, ctx: &egui::Context) {
+        egui::SidePanel::right("detail")
+            .resizable(true)
+            .default_width(360.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_space(6.0);
+                    if let Some(r) = self.rows.get(self.focused) {
+                        ui.heading(r.tweak.name);
+                        ui.separator();
+                        ui.label(format!("Categorie : {}", r.tweak.category.label()));
+                        ui.horizontal(|ui| {
+                            ui.label("Risque :");
+                            risk_badge(ui, r.tweak.risk);
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Effet :");
+                            effect_badge(ui, r.tweak.effect);
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Etat :");
+                            state_badge(ui, r.state);
+                        });
+                        if let Some(range) = r.tweak.applies_to {
+                            ui.label(format!("Portee Windows : {}", range.label()));
+                        }
+                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new("Ce que ca fait").strong());
+                        ui.label(r.tweak.description);
+                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new("Si desactive").strong());
+                        ui.label(r.tweak.impact);
+
+                        if let Some(note) = r.tweak.mco_note {
+                            ui.add_space(10.0);
+                            ui.label(egui::RichText::new("Remarque MCO").strong().color(ORANGE));
+                            ui.label(note);
+                        }
+
+                        ui.add_space(10.0);
+                        egui::CollapsingHeader::new("Apercu technique")
+                            .id_salt(("tech_preview", r.tweak.id))
+                            .default_open(false)
+                            .show(ui, |ui| {
+                                for line in technical_preview_lines(&r.tweak) {
+                                    ui.label(egui::RichText::new(line).monospace().small());
+                                }
+                            });
+                    }
+                });
+            });
+    }
+
+    fn render_tweak_list(&mut self, ctx: &egui::Context, idle: bool, visible: &[usize]) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if visible.is_empty() {
+                ui.add_space(16.0);
+                ui.label("Aucun reglage ne correspond aux filtres actifs.");
+                return;
+            }
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for cat in Category::ALL {
+                    let cat_indices: Vec<usize> = visible
+                        .iter()
+                        .copied()
+                        .filter(|&i| self.rows[i].tweak.category == cat)
+                        .collect();
+                    if cat_indices.is_empty() {
+                        continue;
+                    }
+                    let header = format!("{} ({})", cat.label(), cat_indices.len());
+                    egui::CollapsingHeader::new(egui::RichText::new(header).strong())
+                        .id_salt(cat.label())
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            let has_applicable = cat_indices
+                                .iter()
+                                .any(|&i| self.rows[i].state != TweakState::NotApplicable);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(
+                                        idle && has_applicable,
+                                        egui::Button::new("Tout cocher").small(),
+                                    )
+                                    .clicked()
+                                {
+                                    self.set_visible_category(cat, true);
+                                }
+                                if ui
+                                    .add_enabled(
+                                        idle && has_applicable,
+                                        egui::Button::new("Tout decocher").small(),
+                                    )
+                                    .clicked()
+                                {
+                                    self.set_visible_category(cat, false);
+                                }
+                            });
+                            for i in cat_indices {
+                                let is_na = self.rows[i].state == TweakState::NotApplicable;
+                                ui.horizontal(|ui| {
+                                    ui.add_enabled(
+                                        idle && !is_na,
+                                        egui::Checkbox::new(&mut self.rows[i].selected, ""),
+                                    );
+                                    state_badge(ui, self.rows[i].state);
+                                    let name_text = if is_na {
+                                        egui::RichText::new(self.rows[i].tweak.name).color(MUTED)
+                                    } else {
+                                        egui::RichText::new(self.rows[i].tweak.name)
+                                    };
+                                    if ui.selectable_label(self.focused == i, name_text).clicked() {
+                                        self.focused = i;
+                                    }
+                                });
+                            }
+                            ui.add_space(4.0);
+                        });
+                }
+            });
+        });
+    }
+
     fn confirm_window(&mut self, ctx: &egui::Context) {
         if !self.confirm_open {
             return;
@@ -280,13 +650,16 @@ impl QuietusApp {
         let selected: Vec<&'static str> = self
             .rows
             .iter()
-            .filter(|r| r.selected)
+            .filter(|r| r.selected && r.state != TweakState::NotApplicable)
             .map(|r| r.tweak.name)
             .collect();
-        let reboot = self
+        let max_effect = self
             .rows
             .iter()
-            .any(|r| r.selected && r.tweak.requires_reboot);
+            .filter(|r| r.selected && r.state != TweakState::NotApplicable)
+            .map(|r| r.tweak.effect)
+            .max()
+            .unwrap_or(Effect::Immediat);
         let mut do_apply = false;
 
         egui::Window::new("Confirmer l'application")
@@ -307,9 +680,22 @@ impl QuietusApp {
                             ui.label(format!("- {n}"));
                         }
                     });
-                if reboot {
-                    ui.add_space(4.0);
-                    ui.colored_label(ORANGE, "Un redemarrage sera conseille apres application.");
+                match max_effect {
+                    Effect::Redemarrage => {
+                        ui.add_space(4.0);
+                        ui.colored_label(
+                            ORANGE,
+                            "Un redemarrage sera conseille apres application.",
+                        );
+                    }
+                    Effect::FermetureSession => {
+                        ui.add_space(4.0);
+                        ui.colored_label(
+                            ORANGE,
+                            "Une fermeture de session sera conseilee pour prendre en compte tous les reglages.",
+                        );
+                    }
+                    Effect::Immediat => {}
                 }
                 ui.separator();
                 ui.add_enabled(
@@ -346,7 +732,7 @@ impl QuietusApp {
         }
         let idle = self.busy.is_none();
         let mut do_restore = false;
-        let mut do_delete = false;
+        let mut do_confirm_delete: Option<PathBuf> = None;
         let mut do_close = false;
 
         egui::Window::new("Restaurer une sauvegarde")
@@ -370,12 +756,16 @@ impl QuietusApp {
                                 entry.session.version,
                                 entry.session.status
                             );
-                            ui.add_enabled(
-                                idle,
-                                egui::RadioButton::new(self.selected_backup == idx, label),
-                            )
-                            .clicked()
-                            .then(|| self.selected_backup = idx);
+                            if ui
+                                .add_enabled(
+                                    idle,
+                                    egui::RadioButton::new(self.selected_backup == idx, label),
+                                )
+                                .clicked()
+                            {
+                                self.selected_backup = idx;
+                                self.confirm_delete_backup = None;
+                            }
                         }
                     });
 
@@ -413,6 +803,32 @@ impl QuietusApp {
                         });
                 }
 
+                // Confirmation explicite avant suppression definitive d'une session.
+                if let Some(pending_path) = self.confirm_delete_backup.clone() {
+                    ui.separator();
+                    let filename = self
+                        .backups_list
+                        .iter()
+                        .find(|e| e.path == pending_path)
+                        .map(|e| e.filename.as_str())
+                        .unwrap_or("ce fichier");
+                    ui.colored_label(
+                        RED,
+                        format!("Supprimer definitivement la sauvegarde {filename} ?"),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(idle, egui::Button::new("Confirmer la suppression"))
+                            .clicked()
+                        {
+                            do_confirm_delete = Some(pending_path);
+                        }
+                        if ui.button("Annuler").clicked() {
+                            self.confirm_delete_backup = None;
+                        }
+                    });
+                }
+
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui
@@ -422,10 +838,15 @@ impl QuietusApp {
                         do_restore = true;
                     }
                     if ui
-                        .add_enabled(idle, egui::Button::new("Supprimer ce fichier"))
+                        .add_enabled(
+                            idle && self.confirm_delete_backup.is_none(),
+                            egui::Button::new("Supprimer ce fichier"),
+                        )
                         .clicked()
                     {
-                        do_delete = true;
+                        if let Some(entry) = self.backups_list.get(self.selected_backup) {
+                            self.confirm_delete_backup = Some(entry.path.clone());
+                        }
                     }
                     if ui.button("Fermer").clicked() {
                         do_close = true;
@@ -436,17 +857,15 @@ impl QuietusApp {
         if do_restore {
             if let Some(entry) = self.backups_list.get(self.selected_backup).cloned() {
                 self.restore_open = false;
+                self.confirm_delete_backup = None;
                 self.start_job(BusyKind::Restore, Job::Restore { entry });
             }
-        } else if do_delete {
-            if let Some(entry) = self.backups_list.get(self.selected_backup).cloned() {
-                self.start_job(
-                    BusyKind::DeleteBackup,
-                    Job::DeleteBackup { path: entry.path },
-                );
-            }
+        } else if let Some(path) = do_confirm_delete {
+            self.confirm_delete_backup = None;
+            self.start_job(BusyKind::DeleteBackup, Job::DeleteBackup { path });
         } else if do_close {
             self.restore_open = false;
+            self.confirm_delete_backup = None;
         }
     }
 }
@@ -506,11 +925,19 @@ fn format_apply_report(report: &ApplyReport) -> String {
         parts.push(format!("{count} reglage(s) applique(s)."));
     }
 
+    if !report.skipped_not_applicable.is_empty() {
+        parts.push(format!(
+            "{} reglage(s) ignore(s) (non applicable(s) a cette build).",
+            report.skipped_not_applicable.len()
+        ));
+    }
     if let Some(path) = &report.backup_path {
         parts.push(format!("Sauvegarde : {}.", path.display()));
     }
-    if report.requires_reboot {
-        parts.push("Redemarrage conseille.".to_string());
+    match report.max_effect {
+        Effect::Redemarrage => parts.push("Redemarrage conseille.".to_string()),
+        Effect::FermetureSession => parts.push("Fermeture de session conseilee.".to_string()),
+        Effect::Immediat => {}
     }
     let rp_note = format_rp_note(report.restore_point, report.restore_point_error.as_deref());
     if !rp_note.is_empty() {
@@ -544,11 +971,29 @@ fn format_restore_report(report: &RestoreReport) -> String {
 
 fn state_badge(ui: &mut egui::Ui, s: TweakState) {
     let (txt, col) = match s {
-        TweakState::Disabled => ("desactive", Color32::from_rgb(80, 180, 80)),
+        TweakState::Disabled => ("desactive", GREEN),
         TweakState::Enabled => ("actif", ORANGE),
+        TweakState::Partial => ("partiel", AMBER),
+        TweakState::NotApplicable => ("non applicable", MUTED),
         TweakState::Unknown => ("inconnu", Color32::GRAY),
     };
     ui.label(egui::RichText::new(txt).color(col).monospace());
+}
+
+fn risk_badge(ui: &mut egui::Ui, risk: Risk) {
+    let col = match risk {
+        Risk::Sur => GREEN,
+        Risk::Modere => ORANGE,
+    };
+    ui.label(egui::RichText::new(risk.label()).color(col).strong());
+}
+
+fn effect_badge(ui: &mut egui::Ui, effect: Effect) {
+    let col = match effect {
+        Effect::Immediat => GREEN,
+        Effect::FermetureSession | Effect::Redemarrage => ORANGE,
+    };
+    ui.label(egui::RichText::new(effect.label()).color(col));
 }
 
 impl eframe::App for QuietusApp {
@@ -559,7 +1004,8 @@ impl eframe::App for QuietusApp {
         if ctx.input(|i| i.viewport().close_requested()) && self.busy.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.status =
-                "Operation en cours : patientez ou cliquez sur Annuler avant de fermer.".into();
+                "Operation en cours : patientez ou arretez apres le reglage en cours avant de fermer."
+                    .into();
         }
 
         let idle = self.busy.is_none();
@@ -568,164 +1014,11 @@ impl eframe::App for QuietusApp {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
 
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.heading("Quietus");
-                ui.label("- telemetrie Windows 11 sous votre controle");
-            });
-            if !self.elevated {
-                ui.colored_label(
-                    Color32::from_rgb(220, 80, 80),
-                    "Droits administrateur manquants : les reglages machine echoueront. Relancez en administrateur.",
-                );
-            }
-            ui.add_space(4.0);
-        });
-
-        egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let n = self.selected_count();
-                if ui
-                    .add_enabled(
-                        idle,
-                        egui::Button::new(format!("Appliquer la selection ({n})")),
-                    )
-                    .clicked()
-                {
-                    if n > 0 {
-                        self.confirm_open = true;
-                    } else {
-                        self.status = "Rien de selectionne.".into();
-                    }
-                }
-                if ui
-                    .add_enabled(idle, egui::Button::new("Restaurer..."))
-                    .clicked()
-                {
-                    self.start_job(BusyKind::LoadSessions, Job::LoadSessions);
-                }
-                if ui
-                    .add_enabled(idle, egui::Button::new("Rafraichir les etats"))
-                    .clicked()
-                {
-                    self.start_job(BusyKind::Refresh, Job::Refresh);
-                }
-
-                if let Some(busy) = &mut self.busy {
-                    ui.separator();
-                    ui.spinner();
-                    let label = match &busy.progress {
-                        Some((cur, tot, name)) => format!("{cur}/{tot} - {name}"),
-                        None => busy.kind.label().to_string(),
-                    };
-                    ui.label(label);
-                    if busy.kind.is_cancellable() {
-                        let btn_text = if busy.cancel_requested {
-                            "Annulation..."
-                        } else {
-                            "Annuler"
-                        };
-                        if ui
-                            .add_enabled(!busy.cancel_requested, egui::Button::new(btn_text))
-                            .clicked()
-                        {
-                            busy.cancel_requested = true;
-                            self.worker.request_cancel();
-                        }
-                    }
-                }
-            });
-
-            if let Some(busy) = &self.busy {
-                let elapsed = busy.started_at.elapsed().as_secs();
-                if elapsed >= SLOW_WARNING_SECS {
-                    ui.colored_label(
-                        ORANGE,
-                        format!(
-                            "Operation toujours en cours ({elapsed} s)... Windows peut prendre du temps sur certains services ou points de restauration."
-                        ),
-                    );
-                }
-            }
-
-            ui.add_space(2.0);
-            ui.label(&self.status);
-            ui.add_space(4.0);
-        });
-
-        egui::SidePanel::right("detail")
-            .resizable(true)
-            .default_width(330.0)
-            .show(ctx, |ui| {
-                ui.add_space(6.0);
-                if let Some(r) = self.rows.get(self.focused) {
-                    ui.heading(r.tweak.name);
-                    ui.separator();
-                    ui.label(format!("Categorie : {}", r.tweak.category.label()));
-                    ui.label(format!("Risque : {}", r.tweak.risk.label()));
-                    ui.horizontal(|ui| {
-                        ui.label("Etat :");
-                        state_badge(ui, r.state);
-                    });
-                    if r.tweak.requires_reboot {
-                        ui.colored_label(ORANGE, "Redemarrage requis apres application.");
-                    }
-                    ui.add_space(10.0);
-                    ui.label(egui::RichText::new("Ce que ca fait").strong());
-                    ui.label(r.tweak.description);
-                    ui.add_space(10.0);
-                    ui.label(egui::RichText::new("Si desactive").strong());
-                    ui.label(r.tweak.impact);
-                }
-            });
-
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for cat in Category::ALL {
-                    let has_rows = self.rows.iter().any(|r| r.tweak.category == cat);
-                    if !has_rows {
-                        continue;
-                    }
-                    egui::CollapsingHeader::new(egui::RichText::new(cat.label()).strong())
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add_enabled(idle, egui::Button::new("Tout cocher").small())
-                                    .clicked()
-                                {
-                                    self.set_category(cat, true);
-                                }
-                                if ui
-                                    .add_enabled(idle, egui::Button::new("Tout decocher").small())
-                                    .clicked()
-                                {
-                                    self.set_category(cat, false);
-                                }
-                            });
-                            for i in 0..self.rows.len() {
-                                if self.rows[i].tweak.category != cat {
-                                    continue;
-                                }
-                                ui.horizontal(|ui| {
-                                    ui.add_enabled(
-                                        idle,
-                                        egui::Checkbox::new(&mut self.rows[i].selected, ""),
-                                    );
-                                    state_badge(ui, self.rows[i].state);
-                                    let name = self.rows[i].tweak.name;
-                                    if ui.selectable_label(self.focused == i, name).clicked() {
-                                        self.focused = i;
-                                    }
-                                });
-                            }
-                            ui.add_space(4.0);
-                        });
-                }
-            });
-        });
+        let visible = self.visible_indices();
+        self.render_top_panel(ctx, idle, visible.len());
+        self.render_bottom_panel(ctx, idle);
+        self.render_detail_panel(ctx);
+        self.render_tweak_list(ctx, idle, &visible);
 
         self.confirm_window(ctx);
         self.restore_window(ctx);
