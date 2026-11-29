@@ -1,14 +1,15 @@
 //! Quietus : gestionnaire de telemetrie Windows 11, controle par l'utilisateur.
-//! Interface graphique (egui). Tout reglage applique est sauvegarde et reversible.
+//! Interface graphique asynchrone (egui) et adaptateurs Win32 natifs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod backup;
+mod catalog;
+mod engine;
 mod gui;
 mod icon;
 mod model;
-mod registry;
-mod tasks;
-mod tweaks;
+mod platform;
+mod ports;
+mod worker;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -22,6 +23,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Quietus",
         options,
-        Box::new(|_cc| Ok(Box::new(gui::QuietusApp::new()))),
+        Box::new(|cc| Ok(Box::new(gui::QuietusApp::new(cc.egui_ctx.clone())))),
     )
 }

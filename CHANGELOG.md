@@ -4,6 +4,16 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 
 ## [Unreleased]
 
+### Architecture, Win32 natif et UI asynchrone (Lot 2)
+- **Decoupage en briques / traits (`ports`, `catalog`, `engine`, `platform`, `worker`)** : separation nette entre le moteur metier pur (`detect`, `backup`, `apply`, `sessions`) et la couche OS via des traits `Send + Sync` (`RegistryStore`, `ServiceController`, `TaskScheduler`, `RestorePointProvider`), testable a 100 % en memoire avec mocks et injection de pannes.
+- **Suppression totale de PowerShell et passage 100 % Win32 natif (`windows = "0.62"`)** :
+  - **Services (`scm.rs`)** : `DiagTrack` et `dmwappushservice` basculent vers `Action::Services` (`requires_reboot: false`), arretes et desactives nativement via le SCM (handles RAII `ScHandle`, attente bornee 30 s, sauvegarde du type de demarrage, du mode differe et de l'etat d'execution). Refus par securite des services hors catalogue et des types `Boot`/`System` a la restauration.
+  - **Taches planifiees (`task_scheduler.rs`)** : lecture groupee et activation/desactivation via COM Task Scheduler 2.0 (`ITaskService`, `ComGuard` MTA sur le thread de travail uniquement).
+  - **Points de restauration (`restore_point.rs`)** : utilisation native de `SRSetRestorePointW` (`BEGIN_SYSTEM_CHANGE` / `END_SYSTEM_CHANGE` / `CANCELLED_OPERATION`) sans modifier `SystemRestoreCreationFrequency`, avec remontee claire des etats `Created`, `SkippedFrequency` (limite 24 h) et `Disabled`.
+- **Sessions JSON v2 retrocompatibles v1** : ajout des champs `version` (defaut `1` a la lecture, `2` a l'ecriture), `status` (`Pending`, `Completed`, `Partial`, `Cancelled`) et de `OpBackup::Service`, tout en conservant la restauration des sauvegardes v1 existantes.
+- **Interface `egui` asynchrone (`worker.rs`, `gui.rs`)** : demarrage immediat non bloquant, thread de travail unique protege par `catch_unwind`, verrouillage des controles et indicateur de progression pendant les operations, annulation cooperative entre deux reglages, protection contre la fermeture pendant une operation active (`CancelClose`) et avertissement au-dela de 120 s.
+- **Integration continue (`.github/workflows/ci.yml`)** : ajout d'un controle de taille du binaire release `x86_64-pc-windows-gnu` (seuil 4,5 Mio).
+
 ### Securite et fiabilite (Lot 1)
 - **Sauvegarde atomique avant modification et rollback partiel** : `apply_selected` capture desormais l'etat complet de tous les reglages selectionnes et ecrit la session JSON atomiquement (fichier temporaire dans le meme dossier + `sync_all` + renommage) avant toute modification systeme. En cas d'echec en cours de lot ou d'un reglage multi-operations, toutes les operations deja appliquees sont annulees en ordre inverse (LIFO) avec compte rendu detaille dans la barre de statut.
 - **Liste blanche catalogue a la restauration (`backup::restore`)** : verification stricte de chaque cle registre (ruche, sous-cle, nom de valeur) et tache planifiee par rapport au catalogue connu de Quietus avant toute ecriture, bloquant la restauration de cles arbitraires issues d'un fichier JSON modifie.
