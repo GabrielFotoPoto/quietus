@@ -95,7 +95,7 @@ fn apply_single_tweak(
     match &tweak.action {
         Action::Registry(ops) => {
             if ops.len() != tb.ops.len() {
-                bail!("sauvegarde incoherente pour {}", tweak.id);
+                bail!("sauvegarde incohérente pour {}", tweak.id);
             }
             for (op, op_backup) in ops.iter().zip(&tb.ops) {
                 ports.reg.write(op.hive, op.subkey, op.name, &op.disable)?;
@@ -104,7 +104,7 @@ fn apply_single_tweak(
         }
         Action::ScheduledTasks(paths) => {
             if paths.len() != tb.ops.len() {
-                bail!("sauvegarde incoherente pour {}", tweak.id);
+                bail!("sauvegarde incohérente pour {}", tweak.id);
             }
             for (path, op_backup) in paths.iter().zip(&tb.ops) {
                 catalog::validate_task_path(path)?;
@@ -114,7 +114,7 @@ fn apply_single_tweak(
         }
         Action::Services(ops) => {
             if ops.len() != tb.ops.len() {
-                bail!("sauvegarde incoherente pour {}", tweak.id);
+                bail!("sauvegarde incohérente pour {}", tweak.id);
             }
             for (op, op_backup) in ops.iter().zip(&tb.ops) {
                 if let OpBackup::Service { existed: false, .. } = op_backup {
@@ -174,7 +174,7 @@ pub fn apply_selection(
     let mut rp_outcome = None;
     let mut rp_seq = None;
     if req.create_restore_point {
-        match ports.rp.begin("Quietus - avant modification telemetrie") {
+        match ports.rp.begin("Quietus - avant modification télémétrie") {
             Ok(outcome) => {
                 if let RpOutcome::Created { seq } = outcome {
                     rp_seq = Some(seq);
@@ -255,7 +255,7 @@ pub fn apply_selection(
         };
         session.tweaks = final_backups;
         if let Err(err) = sessions::overwrite_session_atomic(&backup_path, &session) {
-            session_warning = Some(format!("mise a jour de la session : {err}"));
+            session_warning = Some(format!("mise à jour de la session : {err}"));
         }
         Some(backup_path)
     };

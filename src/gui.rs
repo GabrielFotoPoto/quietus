@@ -8,7 +8,7 @@ use crate::model::{BackupEntry, Category, Effect, Risk, Tweak, TweakState, Windo
 use crate::platform;
 use crate::ports::RpOutcome;
 use crate::ui_filters::{
-    technical_preview_lines, FilterCriteria, Profile, RiskFilter, StateFilter,
+    date_lisible, technical_preview_lines, FilterCriteria, Profile, RiskFilter, StateFilter,
 };
 use crate::worker::{Event, Job, WorkerHandle};
 use eframe::egui;
@@ -42,8 +42,8 @@ enum BusyKind {
 impl BusyKind {
     fn label(self) -> &'static str {
         match self {
-            BusyKind::Refresh => "Chargement des etats...",
-            BusyKind::Apply => "Application des reglages...",
+            BusyKind::Refresh => "Chargement des états...",
+            BusyKind::Apply => "Application des réglages...",
             BusyKind::LoadSessions => "Chargement des sauvegardes...",
             BusyKind::Restore => "Restauration en cours...",
             BusyKind::DeleteBackup => "Suppression de la sauvegarde...",
@@ -112,7 +112,7 @@ impl QuietusApp {
             worker,
             rows,
             focused: 0,
-            status: "Chargement des etats en cours...".into(),
+            status: "Chargement des états en cours...".into(),
             elevated: true,
             windows_info: WindowsInfo::default(),
             show_os_banner: true,
@@ -134,7 +134,7 @@ impl QuietusApp {
             self.busy = Some(BusyState::new(kind));
             self.status = kind.label().into();
         } else {
-            self.status = "Le thread de travail est arrete ; relancez Quietus.".into();
+            self.status = "Le thread de travail est arrêté ; relancez Quietus.".into();
         }
     }
 
@@ -144,9 +144,9 @@ impl QuietusApp {
         }
         let n = self.selected_count();
         self.status = match profile {
-            Profile::Prudent => format!("Profil Prudent applique : {n} reglage(s) selectionne(s)."),
-            Profile::Complet => format!("Profil Complet applique : {n} reglage(s) selectionne(s)."),
-            Profile::Aucun => "Selection videe.".into(),
+            Profile::Prudent => format!("Profil Prudent appliqué : {n} réglage(s) sélectionné(s)."),
+            Profile::Complet => format!("Profil Complet appliqué : {n} réglage(s) sélectionné(s)."),
+            Profile::Aucun => "Sélection vidée.".into(),
         };
     }
 
@@ -202,7 +202,7 @@ impl QuietusApp {
                 self.elevated = elevated;
                 self.windows_info = windows_info;
                 self.busy = None;
-                self.status = "Etats actualises.".into();
+                self.status = "États actualisés.".into();
             }
             Event::Progress {
                 current,
@@ -238,10 +238,10 @@ impl QuietusApp {
                         self.backup_warnings = list.warnings;
                         if list.entries.is_empty() {
                             if self.backup_warnings.is_empty() {
-                                self.status = "Aucune sauvegarde a restaurer.".into();
+                                self.status = "Aucune sauvegarde à restaurer.".into();
                             } else {
                                 self.status = format!(
-                                    "Aucune sauvegarde valide ({} fichier(s) ignore(s) : {}).",
+                                    "Aucune sauvegarde valide ({} fichier(s) ignoré(s) : {}).",
                                     self.backup_warnings.len(),
                                     self.backup_warnings.join(" | ")
                                 );
@@ -252,11 +252,11 @@ impl QuietusApp {
                             self.restore_open = true;
                             if !self.backup_warnings.is_empty() {
                                 self.status = format!(
-                                    "Attention : {} fichier(s) de sauvegarde corrompu(s) ou refuse(s).",
+                                    "Attention : {} fichier(s) de sauvegarde corrompu(s) ou refusé(s).",
                                     self.backup_warnings.len()
                                 );
                             } else {
-                                self.status = "Selectionnez une sauvegarde a restaurer.".into();
+                                self.status = "Sélectionnez une sauvegarde à restaurer.".into();
                             }
                         }
                     }
@@ -275,14 +275,14 @@ impl QuietusApp {
                     Ok(()) => {
                         if let Some(pos) = self.backups_list.iter().position(|e| e.path == path) {
                             let removed = self.backups_list.remove(pos);
-                            self.status = format!("Sauvegarde supprimee : {}", removed.filename);
+                            self.status = format!("Sauvegarde supprimée : {}", removed.filename);
                             if self.backups_list.is_empty() {
                                 self.restore_open = false;
                             } else if self.selected_backup >= self.backups_list.len() {
                                 self.selected_backup = self.backups_list.len() - 1;
                             }
                         } else {
-                            self.status = "Sauvegarde supprimee.".into();
+                            self.status = "Sauvegarde supprimée.".into();
                         }
                     }
                     Err(err) => self.status = format!("Suppression impossible : {err}"),
@@ -309,7 +309,7 @@ impl QuietusApp {
             .map(|r| r.tweak.id.to_string())
             .collect();
         if tweak_ids.is_empty() {
-            self.status = "Rien de selectionne.".into();
+            self.status = "Rien de sélectionné.".into();
             return;
         }
         let create_restore_point = self.create_restore_point;
@@ -327,13 +327,13 @@ impl QuietusApp {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.heading("Quietus");
-                ui.label("- telemetrie Windows 11 sous votre controle");
+                ui.label("- télémétrie Windows 11 sous votre contrôle");
             });
 
             if !self.elevated {
                 ui.colored_label(
                     RED,
-                    "Droits administrateur manquants : les reglages machine echoueront. Relancez en administrateur.",
+                    "Droits administrateur manquants : les réglages machine échoueront. Relancez en administrateur.",
                 );
             }
 
@@ -360,7 +360,7 @@ impl QuietusApp {
                 if ui
                     .add_enabled(idle, egui::Button::new("Profil Prudent"))
                     .on_hover_text(
-                        "Selectionne tous les reglages Sur, applicables et non encore desactives.",
+                        "Sélectionne tous les réglages Sûr, applicables et non encore désactivés.",
                     )
                     .clicked()
                 {
@@ -369,21 +369,21 @@ impl QuietusApp {
                 if ui
                     .add_enabled(idle, egui::Button::new("Profil Complet"))
                     .on_hover_text(
-                        "Selectionne tous les reglages Sur et Modere, applicables et non encore desactives.",
+                        "Sélectionne tous les réglages Sûr et Modéré, applicables et non encore désactivés.",
                     )
                     .clicked()
                 {
                     self.apply_profile(Profile::Complet);
                 }
                 if ui
-                    .add_enabled(idle, egui::Button::new("Tout decocher"))
+                    .add_enabled(idle, egui::Button::new("Tout décocher"))
                     .clicked()
                 {
                     self.apply_profile(Profile::Aucun);
                 }
                 ui.separator();
                 ui.label(format!(
-                    "{visible_count} / {} reglages affiches",
+                    "{visible_count} / {} réglages affichés",
                     self.rows.len()
                 ));
             });
@@ -394,7 +394,7 @@ impl QuietusApp {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.filters.query)
                         .desired_width(240.0)
-                        .hint_text("Nom, id, cle registre, service, tache..."),
+                        .hint_text("Nom, id, clé registre, service, tâche..."),
                 );
                 if ui
                     .add_enabled(!self.filters.query.is_empty(), egui::Button::new("Effacer"))
@@ -409,7 +409,7 @@ impl QuietusApp {
                     .map(Category::label)
                     .unwrap_or("Toutes");
                 egui::ComboBox::from_id_salt("filter_category")
-                    .selected_text(format!("Categorie : {cat_label}"))
+                    .selected_text(format!("Catégorie : {cat_label}"))
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.filters.category, None, "Toutes");
                         for cat in Category::ALL {
@@ -422,7 +422,7 @@ impl QuietusApp {
                     });
 
                 egui::ComboBox::from_id_salt("filter_state")
-                    .selected_text(format!("Etat : {}", self.filters.state.label()))
+                    .selected_text(format!("État : {}", self.filters.state.label()))
                     .show_ui(ui, |ui| {
                         for st in StateFilter::ALL {
                             ui.selectable_value(&mut self.filters.state, st, st.label());
@@ -437,7 +437,7 @@ impl QuietusApp {
                         }
                     });
 
-                if self.filters.is_active() && ui.button("Reinitialiser").clicked() {
+                if self.filters.is_active() && ui.button("Réinitialiser").clicked() {
                     self.filters.reset();
                 }
             });
@@ -453,14 +453,14 @@ impl QuietusApp {
                 if ui
                     .add_enabled(
                         idle,
-                        egui::Button::new(format!("Appliquer la selection ({n})")),
+                        egui::Button::new(format!("Appliquer la sélection ({n})")),
                     )
                     .clicked()
                 {
                     if n > 0 {
                         self.confirm_open = true;
                     } else {
-                        self.status = "Rien de selectionne.".into();
+                        self.status = "Rien de sélectionné.".into();
                     }
                 }
                 if ui
@@ -470,7 +470,7 @@ impl QuietusApp {
                     self.start_job(BusyKind::LoadSessions, Job::LoadSessions);
                 }
                 if ui
-                    .add_enabled(idle, egui::Button::new("Rafraichir les etats"))
+                    .add_enabled(idle, egui::Button::new("Rafraîchir les états"))
                     .clicked()
                 {
                     self.start_job(BusyKind::Refresh, Job::Refresh);
@@ -486,9 +486,9 @@ impl QuietusApp {
                     ui.label(label);
                     if busy.kind.is_cancellable() {
                         let btn_text = if busy.cancel_requested {
-                            "Arret demande..."
+                            "Arrêt demandé..."
                         } else {
-                            "Arreter apres le reglage en cours"
+                            "Arrêter après le réglage en cours"
                         };
                         if ui
                             .add_enabled(!busy.cancel_requested, egui::Button::new(btn_text))
@@ -507,7 +507,7 @@ impl QuietusApp {
                     ui.colored_label(
                         ORANGE,
                         format!(
-                            "Operation toujours en cours ({elapsed} s)... Windows peut prendre du temps sur certains services ou points de restauration."
+                            "Opération toujours en cours ({elapsed} s)... Windows peut prendre du temps sur certains services ou points de restauration."
                         ),
                     );
                 }
@@ -529,7 +529,7 @@ impl QuietusApp {
                     if let Some(r) = self.rows.get(self.focused) {
                         ui.heading(r.tweak.name);
                         ui.separator();
-                        ui.label(format!("Categorie : {}", r.tweak.category.label()));
+                        ui.label(format!("Catégorie : {}", r.tweak.category.label()));
                         ui.horizontal(|ui| {
                             ui.label("Risque :");
                             risk_badge(ui, r.tweak.risk);
@@ -539,17 +539,17 @@ impl QuietusApp {
                             effect_badge(ui, r.tweak.effect);
                         });
                         ui.horizontal(|ui| {
-                            ui.label("Etat :");
+                            ui.label("État :");
                             state_badge(ui, r.state);
                         });
                         if let Some(range) = r.tweak.applies_to {
-                            ui.label(format!("Portee Windows : {}", range.label()));
+                            ui.label(format!("Portée Windows : {}", range.label()));
                         }
                         ui.add_space(10.0);
-                        ui.label(egui::RichText::new("Ce que ca fait").strong());
+                        ui.label(egui::RichText::new("Ce que ça fait").strong());
                         ui.label(r.tweak.description);
                         ui.add_space(10.0);
-                        ui.label(egui::RichText::new("Si desactive").strong());
+                        ui.label(egui::RichText::new("Si désactivé").strong());
                         ui.label(r.tweak.impact);
 
                         if let Some(note) = r.tweak.mco_note {
@@ -559,7 +559,7 @@ impl QuietusApp {
                         }
 
                         ui.add_space(10.0);
-                        egui::CollapsingHeader::new("Apercu technique")
+                        egui::CollapsingHeader::new("Aperçu technique")
                             .id_salt(("tech_preview", r.tweak.id))
                             .default_open(false)
                             .show(ui, |ui| {
@@ -576,7 +576,7 @@ impl QuietusApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             if visible.is_empty() {
                 ui.add_space(16.0);
-                ui.label("Aucun reglage ne correspond aux filtres actifs.");
+                ui.label("Aucun réglage ne correspond aux filtres actifs.");
                 return;
             }
             egui::ScrollArea::vertical().show(ui, |ui| {
@@ -610,7 +610,7 @@ impl QuietusApp {
                                 if ui
                                     .add_enabled(
                                         idle && has_applicable,
-                                        egui::Button::new("Tout decocher").small(),
+                                        egui::Button::new("Tout décocher").small(),
                                     )
                                     .clicked()
                                 {
@@ -669,7 +669,7 @@ impl QuietusApp {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.label(format!(
-                    "{} reglage(s) vont etre desactives :",
+                    "{} réglage(s) vont être désactivés :",
                     selected.len()
                 ));
                 ui.add_space(4.0);
@@ -685,14 +685,14 @@ impl QuietusApp {
                         ui.add_space(4.0);
                         ui.colored_label(
                             ORANGE,
-                            "Un redemarrage sera conseille apres application.",
+                            "Un redémarrage sera conseillé après application.",
                         );
                     }
                     Effect::FermetureSession => {
                         ui.add_space(4.0);
                         ui.colored_label(
                             ORANGE,
-                            "Une fermeture de session sera conseilee pour prendre en compte tous les reglages.",
+                            "Une fermeture de session sera conseillée pour prendre en compte tous les réglages.",
                         );
                     }
                     Effect::Immediat => {}
@@ -702,7 +702,7 @@ impl QuietusApp {
                     idle,
                     egui::Checkbox::new(
                         &mut self.create_restore_point,
-                        "Creer un point de restauration systeme Windows avant d'agir",
+                        "Créer un point de restauration système Windows avant d'agir",
                     ),
                 );
                 ui.small("(en plus de la sauvegarde JSON locale automatique)");
@@ -741,20 +741,19 @@ impl QuietusApp {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                ui.label("Choisissez la session a restaurer :");
+                ui.label("Choisissez la session à restaurer :");
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
                     .id_salt("backups_scroll")
                     .max_height(150.0)
                     .show(ui, |ui| {
                         for (idx, entry) in self.backups_list.iter().enumerate() {
-                            let suffix = if idx == 0 { " (plus recente)" } else { "" };
+                            let suffix = if idx == 0 { " (plus récente)" } else { "" };
                             let label = format!(
-                                "{} - {} reglage(s) [v{} {:?}]{suffix}",
-                                entry.session.created,
+                                "{} - {} réglage(s) - {}{suffix}",
+                                date_lisible(&entry.session.created),
                                 entry.session.tweaks.len(),
-                                entry.session.version,
-                                entry.session.status
+                                entry.session.status.label()
                             );
                             if ui
                                 .add_enabled(
@@ -771,7 +770,7 @@ impl QuietusApp {
 
                 ui.separator();
                 if let Some(entry) = self.backups_list.get(self.selected_backup) {
-                    ui.label("Reglages contenus dans cette sauvegarde :");
+                    ui.label("Réglages contenus dans cette sauvegarde :");
                     ui.add_space(4.0);
                     egui::ScrollArea::vertical()
                         .id_salt("tweaks_preview_scroll")
@@ -789,7 +788,7 @@ impl QuietusApp {
                     ui.colored_label(
                         ORANGE,
                         format!(
-                            "{} fichier(s) de sauvegarde ignore(s) (corrompu ou refuse) :",
+                            "{} fichier(s) de sauvegarde ignoré(s) (corrompu ou refusé) :",
                             self.backup_warnings.len()
                         ),
                     );
@@ -814,7 +813,7 @@ impl QuietusApp {
                         .unwrap_or("ce fichier");
                     ui.colored_label(
                         RED,
-                        format!("Supprimer definitivement la sauvegarde {filename} ?"),
+                        format!("Supprimer définitivement la sauvegarde {filename} ?"),
                     );
                     ui.horizontal(|ui| {
                         if ui
@@ -874,17 +873,17 @@ fn format_rp_note(outcome: Option<RpOutcome>, err: Option<&str>) -> String {
     let mut parts = Vec::new();
     match outcome {
         Some(RpOutcome::Created { .. }) => {
-            parts.push("Point de restauration Windows cree.".to_string());
+            parts.push("Point de restauration Windows créé.".to_string());
         }
         Some(RpOutcome::SkippedFrequency) => {
             parts.push(
-                "Point de restauration ignore (limite Windows de 24 h atteinte ; sauvegarde JSON locale active)."
+                "Point de restauration ignoré (limite Windows de 24 h atteinte ; sauvegarde JSON locale active)."
                     .to_string(),
             );
         }
         Some(RpOutcome::Disabled) => {
             parts.push(
-                "Protection du systeme desactivee (aucun point de restauration Windows ; sauvegarde JSON locale active)."
+                "Protection du système désactivée (aucun point de restauration Windows ; sauvegarde JSON locale active)."
                     .to_string(),
             );
         }
@@ -904,12 +903,12 @@ fn format_apply_report(report: &ApplyReport) -> String {
         let rb = &failed.rollback;
         if rb.failed_ops.is_empty() {
             parts.push(format!(
-                "Echec sur {} ({}). Rollback du reglage effectue ({} op). {count} reglage(s) precedent(s) applique(s).",
+                "Échec sur {} ({}). Rollback du réglage effectué ({} op). {count} réglage(s) précédent(s) appliqué(s).",
                 failed.tweak_id, failed.error, rb.restored_ops
             ));
         } else {
             parts.push(format!(
-                "Echec sur {} ({}). Rollback partiel ({} ok, {} echec(s) : {}). {count} reglage(s) precedent(s) applique(s).",
+                "Échec sur {} ({}). Rollback partiel ({} ok, {} échec(s) : {}). {count} réglage(s) précédent(s) appliqué(s).",
                 failed.tweak_id,
                 failed.error,
                 rb.restored_ops,
@@ -919,15 +918,15 @@ fn format_apply_report(report: &ApplyReport) -> String {
         }
     } else if report.cancelled {
         parts.push(format!(
-            "Operation annulee : {count} reglage(s) applique(s) avant l'arret."
+            "Opération annulée : {count} réglage(s) appliqué(s) avant l'arrêt."
         ));
     } else {
-        parts.push(format!("{count} reglage(s) applique(s)."));
+        parts.push(format!("{count} réglage(s) appliqué(s)."));
     }
 
     if !report.skipped_not_applicable.is_empty() {
         parts.push(format!(
-            "{} reglage(s) ignore(s) (non applicable(s) a cette build).",
+            "{} réglage(s) ignoré(s) (non applicable(s) à cette build).",
             report.skipped_not_applicable.len()
         ));
     }
@@ -935,8 +934,8 @@ fn format_apply_report(report: &ApplyReport) -> String {
         parts.push(format!("Sauvegarde : {}.", path.display()));
     }
     match report.max_effect {
-        Effect::Redemarrage => parts.push("Redemarrage conseille.".to_string()),
-        Effect::FermetureSession => parts.push("Fermeture de session conseilee.".to_string()),
+        Effect::Redemarrage => parts.push("Redémarrage conseillé.".to_string()),
+        Effect::FermetureSession => parts.push("Fermeture de session conseillée.".to_string()),
         Effect::Immediat => {}
     }
     let rp_note = format_rp_note(report.restore_point, report.restore_point_error.as_deref());
@@ -950,19 +949,20 @@ fn format_apply_report(report: &ApplyReport) -> String {
 }
 
 fn format_restore_report(report: &RestoreReport) -> String {
+    let date = date_lisible(&report.session_created);
     if report.cancelled {
         format!(
-            "Restauration ({}) annulee : {} reglage(s) remis a leur etat anterieur.",
-            report.session_created, report.restored_count
+            "Restauration ({date}) annulée : {} réglage(s) remis à leur état antérieur.",
+            report.restored_count
         )
     } else if report.errors.is_empty() {
         format!(
-            "Restauration ({}) : {} reglage(s) remis a leur etat anterieur.",
-            report.session_created, report.restored_count
+            "Restauration ({date}) : {} réglage(s) remis à leur état antérieur.",
+            report.restored_count
         )
     } else {
         format!(
-            "Restauration partielle ({} ok) ; erreurs : {}",
+            "Restauration partielle ({date}, {} ok) ; erreurs : {}",
             report.restored_count,
             report.errors.join(", ")
         )
@@ -971,7 +971,7 @@ fn format_restore_report(report: &RestoreReport) -> String {
 
 fn state_badge(ui: &mut egui::Ui, s: TweakState) {
     let (txt, col) = match s {
-        TweakState::Disabled => ("desactive", GREEN),
+        TweakState::Disabled => ("désactivé", GREEN),
         TweakState::Enabled => ("actif", ORANGE),
         TweakState::Partial => ("partiel", AMBER),
         TweakState::NotApplicable => ("non applicable", MUTED),
@@ -1004,7 +1004,7 @@ impl eframe::App for QuietusApp {
         if ctx.input(|i| i.viewport().close_requested()) && self.busy.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.status =
-                "Operation en cours : patientez ou arretez apres le reglage en cours avant de fermer."
+                "Opération en cours : patientez ou arrêtez après le réglage en cours avant de fermer."
                     .into();
         }
 
@@ -1022,5 +1022,46 @@ impl eframe::App for QuietusApp {
 
         self.confirm_window(ctx);
         self.restore_window(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_restore_report_displays_readable_french_dates() {
+        let ok = RestoreReport {
+            session_created: "2026-10-01 10:00:00".to_string(),
+            restored_count: 3,
+            errors: Vec::new(),
+            cancelled: false,
+        };
+        assert_eq!(
+            format_restore_report(&ok),
+            "Restauration (01/10/2026 à 10:00) : 3 réglage(s) remis à leur état antérieur."
+        );
+
+        let cancelled = RestoreReport {
+            session_created: "2026-10-13T21:39:39.980702400+02:00".to_string(),
+            restored_count: 1,
+            errors: Vec::new(),
+            cancelled: true,
+        };
+        let msg = format_restore_report(&cancelled);
+        assert!(msg.contains(" annulée : 1 réglage(s) remis à leur état antérieur."));
+        assert!(msg.contains(" à "));
+        assert!(!msg.contains("980702400"));
+
+        let invalid = RestoreReport {
+            session_created: "date brute".to_string(),
+            restored_count: 1,
+            errors: vec!["diagtrack_service (erreur)".to_string()],
+            cancelled: false,
+        };
+        assert_eq!(
+            format_restore_report(&invalid),
+            "Restauration partielle (date brute, 1 ok) ; erreurs : diagtrack_service (erreur)"
+        );
     }
 }

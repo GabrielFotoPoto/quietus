@@ -42,7 +42,7 @@ pub fn capture(
             for p in paths {
                 let state = task_states.get(*p).copied().unwrap_or(TaskStatus::Unknown);
                 if state == TaskStatus::Unknown {
-                    bail!("etat illisible pour la tache planifiee {p}");
+                    bail!("état illisible pour la tâche planifiée {p}");
                 }
                 ops.push(OpBackup::Task {
                     path: (*p).to_string(),
@@ -95,34 +95,34 @@ pub fn validate_op_against_catalog(op: &OpBackup, catalog: &[Tweak]) -> Result<(
         } => {
             if !catalog::is_known_registry_op(*hive, subkey, name, catalog) {
                 bail!(
-                    "restauration refusee : cle registre hors catalogue ({hive:?}\\{subkey}\\{name})"
+                    "restauration refusée : clé registre hors catalogue ({hive:?}\\{subkey}\\{name})"
                 );
             }
             if *existed && previous.is_none() {
                 bail!(
-                    "sauvegarde incoherente : valeur marquee existante sans donnee ({hive:?}\\{subkey}\\{name})"
+                    "sauvegarde incohérente : valeur marquée existante sans donnée ({hive:?}\\{subkey}\\{name})"
                 );
             }
             if catalog::is_legacy_service_registry_op(*hive, subkey, name)
                 && matches!(previous, Some(RegData::Dword(0 | 1)))
             {
-                bail!("restauration refusee : type de demarrage Boot/System interdit ({subkey})");
+                bail!("restauration refusée : type de démarrage Boot/System interdit ({subkey})");
             }
         }
         OpBackup::Task { path, .. } => {
             catalog::validate_task_path(path)?;
             if !catalog::is_known_task_path(path, catalog) {
-                bail!("restauration refusee : tache planifiee hors catalogue ({path})");
+                bail!("restauration refusée : tâche planifiée hors catalogue ({path})");
             }
         }
         OpBackup::Service { name, start, .. } => {
             catalog::validate_service_name(name)?;
             if !catalog::is_known_service_name(name, catalog) {
-                bail!("restauration refusee : service hors catalogue ({name})");
+                bail!("restauration refusée : service hors catalogue ({name})");
             }
             if matches!(start, StartType::Boot | StartType::System) {
                 bail!(
-                    "restauration refusee : type de demarrage {start:?} interdit pour le service {name}"
+                    "restauration refusée : type de démarrage {start:?} interdit pour le service {name}"
                 );
             }
         }

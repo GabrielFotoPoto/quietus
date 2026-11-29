@@ -58,7 +58,7 @@ fn ensure_com_security() -> Result<()> {
         }
     });
     if let Some(code) = init_err {
-        bail!("echec de CoInitializeSecurity (HRESULT 0x{code:08X})");
+        bail!("échec de CoInitializeSecurity (HRESULT 0x{code:08X})");
     }
     Ok(())
 }
@@ -109,7 +109,7 @@ impl RestorePointProvider for WinRestorePoint {
             Ok(RpOutcome::SkippedFrequency)
         } else {
             bail!(
-                "echec d'ouverture du point de restauration systeme (code Win32 {})",
+                "échec d'ouverture du point de restauration système (code Win32 {})",
                 n_status.0
             )
         }
@@ -137,7 +137,7 @@ impl RestorePointProvider for WinRestorePoint {
             Ok(())
         } else {
             bail!(
-                "echec de cloture du point de restauration systeme (code Win32 {})",
+                "échec de clôture du point de restauration système (code Win32 {})",
                 n_status.0
             )
         }

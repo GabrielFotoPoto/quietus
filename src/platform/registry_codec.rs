@@ -31,7 +31,7 @@ pub fn decode_dword_bytes(bytes: &[u8], name: &str) -> Result<u32> {
 #[cfg(any(windows, test))]
 pub fn encode_utf16_nul(s: &str) -> Result<Vec<u8>> {
     if s.contains('\0') {
-        bail!("caractere NUL interdit dans une valeur chaine de registre");
+        bail!("caractère NUL interdit dans une valeur chaîne de registre");
     }
     Ok(s.encode_utf16()
         .chain(std::iter::once(0u16))

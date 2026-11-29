@@ -59,12 +59,12 @@ pub fn catalog() -> Vec<Tweak> {
     vec![
         Tweak {
             id: "allow_telemetry",
-            name: "Niveau de donnees de diagnostic (AllowTelemetry)",
+            name: "Niveau de données de diagnostic (AllowTelemetry)",
             category: TelemetrieCoeur,
             risk: Sur,
-            description: "Regle par strategie le niveau de donnees de diagnostic envoyees a Microsoft.",
-            impact: "Reduit la collecte au minimum. Sur une edition Famille ou Pro, Windows maintient un socle 'Requis' (niveau 1) non supprimable par cette seule cle.",
-            mco_note: Some("Point MCO : sur Famille/Pro, Windows ramene 0 au niveau 1 (Requis). Sur Enterprise/Education, 0 peut couper les rapports Windows Update for Business, Autopatch et Endpoint Analytics (qui exigent au moins 1)."),
+            description: "Règle par stratégie le niveau de données de diagnostic envoyées à Microsoft.",
+            impact: "Réduit la collecte au minimum. Sur une édition Famille ou Pro, Windows maintient un socle « Requis » (niveau 1) non supprimable par cette seule clé.",
+            mco_note: Some("Point MCO : sur Famille/Pro, Windows ramène 0 au niveau 1 (Requis). Sur Enterprise/Education, 0 peut couper les rapports Windows Update for Business, Autopatch et Endpoint Analytics (qui exigent au moins 1)."),
             effect: Immediat,
             applies_to: None,
             action: reg(vec![dword(
@@ -79,9 +79,9 @@ pub fn catalog() -> Vec<Tweak> {
             name: "Service DiagTrack (Connected User Experiences and Telemetry)",
             category: TelemetrieCoeur,
             risk: Modere,
-            description: "Service Windows qui collecte et transmet les donnees de diagnostic.",
-            impact: "Coupe la remontee de telemetrie a la source (service arrete et desactive). Sans effet notable sur l'usage courant.",
-            mco_note: Some("Point MCO : n'affecte ni Windows Update ni Defender, mais peut couper Endpoint Analytics / Update Compliance en environnement gere."),
+            description: "Service Windows qui collecte et transmet les données de diagnostic.",
+            impact: "Coupe la remontée de télémétrie à la source (service arrêté et désactivé). Sans effet notable sur l'usage courant.",
+            mco_note: Some("Point MCO : n'affecte ni Windows Update ni Defender, mais peut couper Endpoint Analytics / Update Compliance en environnement géré."),
             effect: Immediat,
             applies_to: None,
             action: service("DiagTrack"),
@@ -91,8 +91,8 @@ pub fn catalog() -> Vec<Tweak> {
             name: "Service dmwappushservice (routage de messages WAP)",
             category: TelemetrieCoeur,
             risk: Modere,
-            description: "Service lie a la remontee de donnees ; inutile hors gestion d'appareils mobiles.",
-            impact: "Aucun effet pour un poste de bureau classique (service arrete et desactive).",
+            description: "Service lié à la remontée de données ; inutile hors gestion d'appareils mobiles.",
+            impact: "Aucun effet pour un poste de bureau classique (service arrêté et désactivé).",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -100,11 +100,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "ceip_tasks",
-            name: "Taches du programme d'amelioration (CEIP)",
+            name: "Tâches du programme d'amélioration (CEIP)",
             category: TelemetrieCoeur,
             risk: Modere,
-            description: "Taches planifiees qui collectent et envoient des donnees d'usage (Consolidator, UsbCeip).",
-            impact: "Fin de la collecte CEIP planifiee. Aucun effet fonctionnel. Taches absentes ignorees.",
+            description: "Tâches planifiées qui collectent et envoient des données d'usage (Consolidator, UsbCeip).",
+            impact: "Fin de la collecte CEIP planifiée. Aucun effet fonctionnel. Tâches absentes ignorées.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -117,11 +117,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "appraiser_tasks",
-            name: "Taches d'evaluation de compatibilite",
+            name: "Tâches d'évaluation de compatibilité",
             category: TelemetrieCoeur,
             risk: Modere,
-            description: "Taches qui analysent le systeme et les apps pour la telemetrie de compatibilite.",
-            impact: "Stoppe l'analyse de compatibilite planifiee. Sans effet sur l'usage courant.",
+            description: "Tâches qui analysent le système et les apps pour la télémétrie de compatibilité.",
+            impact: "Stoppe l'analyse de compatibilité planifiée. Sans effet sur l'usage courant.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -136,11 +136,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "copilot_policy",
-            name: "Windows Copilot (barre laterale)",
+            name: "Windows Copilot (barre latérale)",
             category: IaEtAssistants,
             risk: Sur,
-            description: "Desactive par strategie la barre laterale Windows Copilot integree a Windows 11 23H2.",
-            impact: "Masque et desactive la barre laterale Copilot sur Windows 11 23H2. En 24H2/25H2 Copilot est une application distincte (reglage Non applicable).",
+            description: "Désactive par stratégie la barre latérale Windows Copilot intégrée à Windows 11 23H2.",
+            impact: "Masque et désactive la barre latérale Copilot sur Windows 11 23H2. En 24H2/25H2 Copilot est une application distincte (réglage Non applicable).",
             mco_note: None,
             effect: FermetureSession,
             applies_to: Some(BuildRange {
@@ -159,9 +159,9 @@ pub fn catalog() -> Vec<Tweak> {
             name: "Recall : enregistrement des captures",
             category: IaEtAssistants,
             risk: Sur,
-            description: "Desactive par strategie l'enregistrement des captures d'ecran Windows Recall sur les PC Copilot+ (Windows 11 24H2+). Le composant n'est pas desinstalle afin de rester 100 % reversible.",
-            impact: "Bloque l'enregistrement des instantanes Recall. Sans effet sur les PC non Copilot+, reversible a tout moment via Restauration.",
-            mco_note: Some("Point MCO : blocage par strategie uniquement (le composant Recall reste present mais inactif) pour garantir la reversibilite sans casser les mises a jour Windows."),
+            description: "Désactive par stratégie l'enregistrement des captures d'écran Windows Recall sur les PC Copilot+ (Windows 11 24H2+). Le composant n'est pas désinstallé afin de rester 100 % réversible.",
+            impact: "Bloque l'enregistrement des instantanés Recall. Sans effet sur les PC non Copilot+, réversible à tout moment via Restauration.",
+            mco_note: Some("Point MCO : blocage par stratégie uniquement (le composant Recall reste présent mais inactif) pour garantir la réversibilité sans casser les mises à jour Windows."),
             effect: FermetureSession,
             applies_to: Some(BuildRange {
                 min: Some(26100),
@@ -179,8 +179,8 @@ pub fn catalog() -> Vec<Tweak> {
             name: "Click to Do",
             category: IaEtAssistants,
             risk: Sur,
-            description: "Desactive par strategie les actions contextuelles IA Click to Do sur les PC Copilot+ (Windows 11 24H2+).",
-            impact: "Desactive les suggestions contextuelles Click to Do a l'ecran. Sans effet sur les PC non Copilot+.",
+            description: "Désactive par stratégie les actions contextuelles IA Click to Do sur les PC Copilot+ (Windows 11 24H2+).",
+            impact: "Désactive les suggestions contextuelles Click to Do à l'écran. Sans effet sur les PC non Copilot+.",
             mco_note: None,
             effect: FermetureSession,
             applies_to: Some(BuildRange {
@@ -196,11 +196,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "widgets",
-            name: "Widgets / Actualites et centres d'interet",
+            name: "Widgets / Actualités et centres d'intérêt",
             category: RechercheEtWidgets,
             risk: Sur,
-            description: "Desactive par strategie le panneau Widgets et le flux Actualites et centres d'interet de la barre des taches.",
-            impact: "Supprime le panneau Widgets et ses flux d'actualites/meteo en arriere-plan. Aucun effet sur le reste de la barre des taches.",
+            description: "Désactive par stratégie le panneau Widgets et le flux Actualités et centres d'intérêt de la barre des tâches.",
+            impact: "Supprime le panneau Widgets et ses flux d'actualités/météo en arrière-plan. Aucun effet sur le reste de la barre des tâches.",
             mco_note: None,
             effect: FermetureSession,
             applies_to: None,
@@ -213,11 +213,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "start_web_search",
-            name: "Recherche web Bing dans Demarrer",
+            name: "Recherche web Bing dans Démarrer",
             category: RechercheEtWidgets,
             risk: Sur,
-            description: "Desactive par strategie l'envoi des saisies du menu Demarrer vers la recherche web Bing et les suggestions en ligne.",
-            impact: "La recherche Demarrer reste strictement locale (applications et fichiers). Effet de bord : masque aussi les recherches recentes dans l'Explorateur de fichiers.",
+            description: "Désactive par stratégie l'envoi des saisies du menu Démarrer vers la recherche web Bing et les suggestions en ligne.",
+            impact: "La recherche Démarrer reste strictement locale (applications et fichiers). Effet de bord : masque aussi les recherches récentes dans l'Explorateur de fichiers.",
             mco_note: None,
             effect: FermetureSession,
             applies_to: None,
@@ -233,7 +233,7 @@ pub fn catalog() -> Vec<Tweak> {
             name: "Points forts de la recherche",
             category: RechercheEtWidgets,
             risk: Sur,
-            description: "Desactive par strategie les illustrations, tendances et contenus dynamiques affiches dans la barre de recherche Windows.",
+            description: "Désactive par stratégie les illustrations, tendances et contenus dynamiques affichés dans la barre de recherche Windows.",
             impact: "Retire les contenus dynamiques de la zone de recherche sans perturber la recherche locale.",
             mco_note: None,
             effect: FermetureSession,
@@ -250,9 +250,9 @@ pub fn catalog() -> Vec<Tweak> {
             name: "Edge : retours et personnalisation",
             category: NavigateurEdge,
             risk: Modere,
-            description: "Desactive par strategie les rapports de personnalisation et l'envoi de retours dans Microsoft Edge (sans modifier DiagnosticData). Prend effet au redemarrage d'Edge ; Edge affiche alors 'Gere par votre organisation'.",
-            impact: "Coupe le partage de personnalisation et les retours utilisateur dans Edge. Prend effet au redemarrage d'Edge et fait apparaitre le bandeau 'Gere par votre organisation' dans Edge.",
-            mco_note: Some("Point MCO : seules les deux cles sures (PersonalizationReportingEnabled et UserFeedbackAllowed) sont appliquees ; DiagnosticData n'est pas modifie."),
+            description: "Désactive par stratégie les rapports de personnalisation et l'envoi de retours dans Microsoft Edge (sans modifier DiagnosticData). Prend effet au redémarrage d'Edge ; Edge affiche alors « Géré par votre organisation ».",
+            impact: "Coupe le partage de personnalisation et les retours utilisateur dans Edge. Prend effet au redémarrage d'Edge et fait apparaître le bandeau « Géré par votre organisation » dans Edge.",
+            mco_note: Some("Point MCO : seules les deux clés sûres (PersonalizationReportingEnabled et UserFeedbackAllowed) sont appliquées ; DiagnosticData n'est pas modifié."),
             effect: Immediat,
             applies_to: None,
             action: reg(vec![
@@ -275,8 +275,8 @@ pub fn catalog() -> Vec<Tweak> {
             name: "Rapports d'erreurs Windows (WER)",
             category: RapportsEtRetours,
             risk: Modere,
-            description: "Envoie a Microsoft des rapports lors des plantages d'applications ou du systeme.",
-            impact: "Les plantages ne sont plus transmis. Le diagnostic local reste possible via l'Observateur d'evenements.",
+            description: "Envoie à Microsoft des rapports lors des plantages d'applications ou du système.",
+            impact: "Les plantages ne sont plus transmis. Le diagnostic local reste possible via l'Observateur d'événements.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -289,10 +289,10 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "feedback_frequency",
-            name: "Demandes de retour d'experience (feedback)",
+            name: "Demandes de retour d'expérience (feedback)",
             category: RapportsEtRetours,
             risk: Sur,
-            description: "Frequence a laquelle Windows sollicite votre avis via des fenetres de feedback.",
+            description: "Fréquence à laquelle Windows sollicite votre avis via des fenêtres de feedback.",
             impact: "Supprime les demandes de feedback. Aucun effet fonctionnel.",
             mco_note: None,
             effect: Immediat,
@@ -306,11 +306,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "feedback_tasks",
-            name: "Taches de retour d'experience (SIUF / DmClient)",
+            name: "Tâches de retour d'expérience (SIUF / DmClient)",
             category: RapportsEtRetours,
             risk: Sur,
-            description: "Taches planifiees liees aux fenetres de feedback et a leur telechargement.",
-            impact: "Fin des taches de feedback planifiees. Aucun effet fonctionnel.",
+            description: "Tâches planifiées liées aux fenêtres de feedback et à leur téléchargement.",
+            impact: "Fin des tâches de feedback planifiées. Aucun effet fonctionnel.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -321,11 +321,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "advertising_id",
-            name: "Identifiant de publicite",
+            name: "Identifiant de publicité",
             category: PubliciteEtPerso,
             risk: Sur,
-            description: "Identifiant unique utilise pour personnaliser les publicites entre applications.",
-            impact: "Les apps ne peuvent plus vous pister via cet identifiant. Les pubs restent presentes mais non personnalisees.",
+            description: "Identifiant unique utilisé pour personnaliser les publicités entre applications.",
+            impact: "Les apps ne peuvent plus vous pister via cet identifiant. Les pubs restent présentes mais non personnalisées.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -338,11 +338,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "tailored_experiences",
-            name: "Experiences personnalisees basees sur les diagnostics",
+            name: "Expériences personnalisées basées sur les diagnostics",
             category: PubliciteEtPerso,
             risk: Sur,
-            description: "Utilise vos donnees de diagnostic pour des suggestions et publicites ciblees.",
-            impact: "Fin des suggestions personnalisees basees sur la telemetrie. Aucun effet fonctionnel.",
+            description: "Utilise vos données de diagnostic pour des suggestions et publicités ciblées.",
+            impact: "Fin des suggestions personnalisées basées sur la télémétrie. Aucun effet fonctionnel.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -355,10 +355,10 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "start_suggestions",
-            name: "Suggestions et contenu propose (menu Demarrer / Explorateur)",
+            name: "Suggestions et contenu proposé (menu Démarrer / Explorateur)",
             category: PubliciteEtPerso,
             risk: Sur,
-            description: "Affiche des applications suggerees, du contenu promotionnel et des astuces.",
+            description: "Affiche des applications suggérées, du contenu promotionnel et des astuces.",
             impact: "Supprime les suggestions et le contenu promotionnel. Interface plus sobre.",
             mco_note: None,
             effect: Immediat,
@@ -380,11 +380,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "activity_history",
-            name: "Historique d'activite (Timeline)",
+            name: "Historique d'activité (Timeline)",
             category: ViePriveeUsage,
             risk: Sur,
-            description: "Collecte et televerse l'historique de vos activites pour la fonction Timeline.",
-            impact: "L'historique n'est plus collecte ni televerse. La Timeline cesse de se remplir.",
+            description: "Collecte et téléverse l'historique de vos activités pour la fonction Timeline.",
+            impact: "L'historique n'est plus collecté ni téléversé. La Timeline cesse de se remplir.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -408,8 +408,8 @@ pub fn catalog() -> Vec<Tweak> {
             name: "Suivi des lancements d'applications",
             category: ViePriveeUsage,
             risk: Sur,
-            description: "Suit les applications ouvertes pour personnaliser les resultats de recherche.",
-            impact: "Le suivi cesse. Le menu Demarrer n'affiche plus les apps les plus utilisees.",
+            description: "Suit les applications ouvertes pour personnaliser les résultats de recherche.",
+            impact: "Le suivi cesse. Le menu Démarrer n'affiche plus les apps les plus utilisées.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -422,11 +422,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "inking_typing",
-            name: "Personnalisation saisie et ecriture manuscrite",
+            name: "Personnalisation saisie et écriture manuscrite",
             category: ViePriveeUsage,
             risk: Sur,
-            description: "Envoie des echantillons de frappe et d'ecriture pour personnaliser la saisie.",
-            impact: "Fin de l'envoi d'echantillons. Les suggestions de saisie personnalisees sont desactivees.",
+            description: "Envoie des échantillons de frappe et d'écriture pour personnaliser la saisie.",
+            impact: "Fin de l'envoi d'échantillons. Les suggestions de saisie personnalisées sont désactivées.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -450,8 +450,8 @@ pub fn catalog() -> Vec<Tweak> {
             name: "Service de localisation (global)",
             category: Localisation,
             risk: Modere,
-            description: "Autorise Windows et les applications a determiner votre position geographique.",
-            impact: "Desactive la localisation pour tout le systeme. Meteo, cartes et 'Localiser mon appareil' ne fonctionneront plus.",
+            description: "Autorise Windows et les applications à déterminer votre position géographique.",
+            impact: "Désactive la localisation pour tout le système. Météo, cartes et « Localiser mon appareil » ne fonctionneront plus.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -486,22 +486,22 @@ fn is_allowed_task_char(c: char) -> bool {
 pub fn validate_task_path(path: &str) -> Result<()> {
     if path.len() < 2 || path.len() > MAX_TASK_PATH_LEN {
         bail!(
-            "longueur de chemin de tache planifiee invalide : {}",
+            "longueur de chemin de tâche planifiée invalide : {}",
             path.len()
         );
     }
     if !path.starts_with('\\') || path.ends_with('\\') {
-        bail!("chemin de tache planifiee invalide : {path}");
+        bail!("chemin de tâche planifiée invalide : {path}");
     }
     if path.contains("\\\\") || path.contains("..") {
-        bail!("sequence interdite dans le chemin de tache : {path}");
+        bail!("séquence interdite dans le chemin de tâche : {path}");
     }
     if let Some(c) = path.chars().find(|&c| !is_allowed_task_char(c)) {
-        bail!("caractere non autorise ({c:?}) dans le chemin de tache : {path}");
+        bail!("caractère non autorisé ({c:?}) dans le chemin de tâche : {path}");
     }
     for segment in path[1..].split('\\') {
         if segment.is_empty() || segment == "." || segment.trim().is_empty() {
-            bail!("segment de chemin de tache invalide : {path}");
+            bail!("segment de chemin de tâche invalide : {path}");
         }
     }
     Ok(())
@@ -526,7 +526,7 @@ pub fn validate_service_name(name: &str) -> Result<()> {
         .chars()
         .find(|&c| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
     {
-        bail!("caractere non autorise ({c:?}) dans le nom de service : {name}");
+        bail!("caractère non autorisé ({c:?}) dans le nom de service : {name}");
     }
     Ok(())
 }

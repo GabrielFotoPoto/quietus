@@ -2,6 +2,8 @@
 //! decouplee de `egui` pour etre testee integralement sans interface graphique.
 
 use crate::model::{Action, Category, Hive, RegData, Risk, Tweak, TweakState};
+use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
+use std::fmt::Display;
 
 /// Filtre par etat de reglage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,7 +31,7 @@ impl StateFilter {
         match self {
             StateFilter::All => "Tous",
             StateFilter::Enabled => "Actif",
-            StateFilter::Disabled => "Desactive",
+            StateFilter::Disabled => "Désactivé",
             StateFilter::Partial => "Partiel",
             StateFilter::NotApplicable => "Non applicable",
             StateFilter::Unknown => "Inconnu",
@@ -63,8 +65,8 @@ impl RiskFilter {
     pub fn label(self) -> &'static str {
         match self {
             RiskFilter::All => "Tous",
-            RiskFilter::Sur => "Sur",
-            RiskFilter::Modere => "Modere",
+            RiskFilter::Sur => "Sûr",
+            RiskFilter::Modere => "Modéré",
         }
     }
 
@@ -75,6 +77,54 @@ impl RiskFilter {
             RiskFilter::Modere => risk == Risk::Modere,
         }
     }
+}
+
+/// Normalise une chaine pour la recherche plein texte : minuscules, repli des
+/// accents francais et expansion des ligatures (`œ` -> `oe`, `æ` -> `ae`).
+pub fn normalize_search(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.to_lowercase().chars() {
+        match ch {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => out.push('a'),
+            'ç' => out.push('c'),
+            'è' | 'é' | 'ê' | 'ë' => out.push('e'),
+            'ì' | 'í' | 'î' | 'ï' => out.push('i'),
+            'ñ' => out.push('n'),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => out.push('o'),
+            'ù' | 'ú' | 'û' | 'ü' => out.push('u'),
+            'ý' | 'ÿ' => out.push('y'),
+            'œ' => out.push_str("oe"),
+            'æ' => out.push_str("ae"),
+            '\u{0300}'..='\u{036F}' => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Formate une date de session (`created`) en francais lisible (`"13/10/2026 à 21:39"`).
+/// Gere les deux formats de sauvegarde (`"YYYY-MM-DD HH:MM:SS"` deja en heure locale
+/// et RFC 3339 avec nanosecondes et fuseau converti dans `tz`). Renvoie `raw` tel quel
+/// si la date est illisible, sans jamais planter.
+pub fn date_lisible_in_tz<Tz>(raw: &str, tz: &Tz) -> String
+where
+    Tz: TimeZone,
+    Tz::Offset: Display,
+{
+    let trimmed = raw.trim();
+    if let Ok(naive) = NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S") {
+        return naive.format("%d/%m/%Y à %H:%M").to_string();
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+        return dt.with_timezone(tz).format("%d/%m/%Y à %H:%M").to_string();
+    }
+    raw.to_string()
+}
+
+/// Formate une date de session (`created`) en heure locale (`"13/10/2026 à 21:39"`).
+/// Renvoie le texte brut si le format n'est pas reconnu, sans jamais planter.
+pub fn date_lisible(raw: &str) -> String {
+    date_lisible_in_tz(raw, &Local)
 }
 
 /// Criteres de recherche et de filtrage de la liste des reglages.
@@ -116,7 +166,7 @@ impl FilterCriteria {
         if !self.risk.matches(tweak.risk) {
             return false;
         }
-        let q = self.query.trim().to_lowercase();
+        let q = normalize_search(self.query.trim());
         if q.is_empty() {
             return true;
         }
@@ -124,13 +174,16 @@ impl FilterCriteria {
     }
 }
 
-fn contains_ci(haystack: &str, needle_lower: &str) -> bool {
-    haystack.to_lowercase().contains(needle_lower)
+fn contains_ci(haystack: &str, needle_norm: &str) -> bool {
+    normalize_search(haystack).contains(needle_norm)
 }
 
 fn matches_query(tweak: &Tweak, q: &str) -> bool {
     if contains_ci(tweak.id, q)
         || contains_ci(tweak.name, q)
+        || contains_ci(tweak.category.label(), q)
+        || contains_ci(tweak.risk.label(), q)
+        || contains_ci(tweak.effect.label(), q)
         || contains_ci(tweak.description, q)
         || contains_ci(tweak.impact, q)
     {
@@ -211,11 +264,11 @@ pub fn technical_preview_lines(tweak: &Tweak) -> Vec<String> {
             .collect(),
         Action::Services(ops) => ops
             .iter()
-            .map(|op| format!("Service {} -> demarrage {:?} + arret", op.name, op.disable))
+            .map(|op| format!("Service {} -> démarrage {:?} + arrêt", op.name, op.disable))
             .collect(),
         Action::ScheduledTasks(paths) => paths
             .iter()
-            .map(|p| format!("Tache {p} -> desactivee"))
+            .map(|p| format!("Tâche {p} -> désactivée"))
             .collect(),
     }
 }
@@ -348,5 +401,120 @@ mod tests {
         let task_lines = technical_preview_lines(feedback);
         assert_eq!(task_lines.len(), 2);
         assert!(task_lines[0].contains("DmClient"));
+        assert!(task_lines[0].contains("Tâche"));
+        assert!(task_lines[0].contains("désactivée"));
+    }
+
+    #[test]
+    fn normalize_search_folds_french_accents_and_ligatures() {
+        assert_eq!(normalize_search("Télémétrie cœur"), "telemetrie coeur");
+        assert_eq!(normalize_search("Sûr / Modéré"), "sur / modere");
+        assert_eq!(normalize_search("ÉÈÊÀÇÙÎÔŒÆ"), "eeeacuiooeae");
+        assert_eq!(normalize_search("Désactivé"), "desactive");
+    }
+
+    #[test]
+    fn filter_search_is_accent_and_ligature_insensitive() {
+        let cat = catalog::catalog();
+        let diag = cat.iter().find(|t| t.id == "diagtrack_service").unwrap();
+        let dmw = cat.iter().find(|t| t.id == "dmwappush_service").unwrap();
+        let allow = cat.iter().find(|t| t.id == "allow_telemetry").unwrap();
+        let widgets = cat.iter().find(|t| t.id == "widgets").unwrap();
+
+        // "telemetrie" trouve "Télémétrie" (et inversement "Télémétrie" trouve "telemetrie")
+        let f_plain = FilterCriteria {
+            query: "telemetrie".into(),
+            ..FilterCriteria::default()
+        };
+        assert!(f_plain.matches(diag, TweakState::Enabled));
+        assert!(f_plain.matches(allow, TweakState::Enabled));
+
+        let f_accent = FilterCriteria {
+            query: "Télémétrie".into(),
+            ..FilterCriteria::default()
+        };
+        assert!(f_accent.matches(diag, TweakState::Enabled));
+        assert!(f_accent.matches(allow, TweakState::Enabled));
+
+        // "coeur" trouve "Télémétrie cœur"
+        let f_coeur = FilterCriteria {
+            query: "coeur".into(),
+            ..FilterCriteria::default()
+        };
+        assert!(f_coeur.matches(allow, TweakState::Enabled));
+        assert!(!f_coeur.matches(widgets, TweakState::Enabled));
+
+        // "sur" trouve "Sûr" (dmwappush_service est Modéré et ne contient pas "sur")
+        let f_sur = FilterCriteria {
+            query: "sur".into(),
+            ..FilterCriteria::default()
+        };
+        assert!(f_sur.matches(allow, TweakState::Enabled));
+        assert!(!f_sur.matches(dmw, TweakState::Enabled));
+
+        // "modere" trouve "Modéré"
+        let f_modere = FilterCriteria {
+            query: "modere".into(),
+            ..FilterCriteria::default()
+        };
+        assert!(f_modere.matches(dmw, TweakState::Enabled));
+        assert!(!f_modere.matches(allow, TweakState::Enabled));
+
+        // "desactive" trouve "désactivé"
+        let f_desactive = FilterCriteria {
+            query: "desactive".into(),
+            ..FilterCriteria::default()
+        };
+        assert!(f_desactive.matches(diag, TweakState::Enabled));
+        assert!(f_desactive.matches(widgets, TweakState::Enabled));
+
+        // "actualites" / "interet" trouve "Actualités et centres d'intérêt"
+        let f_widgets = FilterCriteria {
+            query: "interet".into(),
+            ..FilterCriteria::default()
+        };
+        assert!(f_widgets.matches(widgets, TweakState::Enabled));
+    }
+
+    #[test]
+    fn date_lisible_handles_local_rfc3339_and_invalid_inputs() {
+        use chrono::FixedOffset;
+
+        // Format local sans fuseau ("YYYY-MM-DD HH:MM:SS")
+        assert_eq!(date_lisible("2026-10-01 10:00:00"), "01/10/2026 à 10:00");
+        assert_eq!(date_lisible("2026-10-13 21:39:59"), "13/10/2026 à 21:39");
+
+        // Format RFC 3339 avec nanosecondes et fuseau (teste avec fuseaux fixes deterministes)
+        let rfc = "2026-10-13T21:39:39.980702400+02:00";
+        let paris_summer = FixedOffset::east_opt(2 * 3600).unwrap();
+        let utc = FixedOffset::east_opt(0).unwrap();
+        let ny = FixedOffset::west_opt(5 * 3600).unwrap();
+        assert_eq!(date_lisible_in_tz(rfc, &paris_summer), "13/10/2026 à 21:39");
+        assert_eq!(date_lisible_in_tz(rfc, &utc), "13/10/2026 à 19:39");
+        assert_eq!(date_lisible_in_tz(rfc, &ny), "13/10/2026 à 14:39");
+
+        // Appel direct sur date_lisible (fuseau local systeme) : format "JJ/MM/AAAA à HH:MM"
+        let formatted_local = date_lisible(rfc);
+        assert!(
+            formatted_local.contains(" à "),
+            "format inattendu : {formatted_local}"
+        );
+        assert_eq!(formatted_local.chars().count(), 18);
+        assert!(!formatted_local.contains('T'));
+        assert!(!formatted_local.contains("980702400"));
+
+        // Chaine invalide ou vide : renvoyee telle quelle sans paniquer
+        assert_eq!(date_lisible(""), "");
+        assert_eq!(date_lisible("date invalide"), "date invalide");
+        assert_eq!(date_lisible("2026-99-99 99:99:99"), "2026-99-99 99:99:99");
+    }
+
+    #[test]
+    fn session_status_labels_are_french_without_version() {
+        use crate::model::SessionStatus;
+        assert_eq!(SessionStatus::Completed.label(), "terminée");
+        assert_eq!(SessionStatus::Partial.label(), "partielle");
+        assert_eq!(SessionStatus::Cancelled.label(), "annulée");
+        assert_eq!(SessionStatus::Pending.label(), "en attente");
     }
 }

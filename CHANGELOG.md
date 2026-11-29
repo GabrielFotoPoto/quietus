@@ -4,6 +4,20 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 
 ## [Unreleased]
 
+### Interface en français accentué et dates lisibles
+- **Accents français sur l'ensemble des textes affichés (`gui.rs`, `catalog.rs`, `model.rs`, `ui_filters.rs`, `engine/`, `platform/`)** :
+  - Rétablissement des accents français, ligatures (`œ`) et guillemets typographiques (`« »`) sur tous les libellés, titres, boutons, infobulles, badges d'état/risque/effet, barre d'état, fenêtres de confirmation et de restauration, descriptions/impacts/remarques MCO du catalogue et messages d'erreur utilisateur.
+  - Aucun identifiant technique modifié (identifiants de réglages, chemins et valeurs de registre, noms de services et de tâches planifiées, variantes d'énumérations, champs JSON `v1`/`v2`, liste blanche de restauration et convention `backup-*.json` inchangés).
+  - Couverture vérifiée dans les tables `cmap` des polices embarquées `epaint_default_fonts` d'`egui 0.29` (`Ubuntu-Light.ttf` et `Hack-Regular.ttf`) : tous les glyphes français requis (`é è ê à ç ù î ô œ « » É È Ê À Ç Ù Î Ô Œ`) sont présents.
+- **Recherche insensible aux accents et ligatures (`ui_filters.rs`)** :
+  - Normalisation pure (`normalize_search`) appliquée à la requête utilisateur et aux champs recherchés (nom, id, catégorie, risque, effet, description, impact, remarque MCO, clés registre, services, tâches), avec tests unitaires dédiés (`"telemetrie"` <-> `"Télémétrie"`, `"coeur"` -> `"cœur"`, `"sur"` -> `"Sûr"`, `"desactive"` -> `"désactivé"`).
+- **Dates lisibles et statuts de session en français (`ui_filters.rs`, `model.rs`, `gui.rs`)** :
+  - Ajout de la fonction pure `date_lisible` (format `"13/10/2026 à 21:39"` sans secondes, nanosecondes ni fuseau) prenant en charge les deux formats stockés dans `created` (`"YYYY-MM-DD HH:MM:SS"` local et RFC 3339 avec fuseau converti en heure locale) et renvoyant le texte brut en cas de format invalide sans jamais planter. Format JSON des sauvegardes inchangé pour la rétrocompatibilité.
+  - Remplacement de l'affichage technique `[v1 Completed]` par `SessionStatus::label` en français (`"terminée"`, `"partielle"`, `"annulée"`, `"en attente"`), sans mention de version du format JSON.
+- **Vérifié / Non vérifié sur un vrai Windows 11** :
+  - **Vérifié** : `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings` (Linux et cible croisée `x86_64-pc-windows-gnu`), suite complète de tests unitaires et de sécurité (`cargo test --locked`), compilation release `x86_64-pc-windows-gnu` sous le seuil CI (4,5 Mio), audits de code (0 tiret `U+2014`/`U+2013`, 0 `powershell` dans `src/`, 0 `unwrap()`/`expect()` hors tests) et présence binaire des glyphes dans les polices par défaut d'`egui`.
+  - **Non vérifié sur un vrai Windows 11** : rendu visuel effectif des accents et des fenêtres dans un vrai bureau Windows 11 (DPI/polices système), conversion d'heure locale réelle sous fuseau Windows pour d'anciennes sauvegardes RFC 3339, affichage du libellé accentué du point de restauration système dans l'outil Windows, et tests manuels Win32 réels (SCM, registre, Task Scheduler, `SRSetRestorePointW`).
+
 ## [0.6.0-rc1] - 2026-11-29
 
 > Pre-version (release candidate) destinee aux tests reels en VM Windows 11 avant la publication finale `0.6.0`.

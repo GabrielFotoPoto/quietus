@@ -32,7 +32,7 @@ fn connect_service() -> Result<ITaskService> {
     let empty = VARIANT::default();
     // SAFETY: connexion locale avec identifiants par defaut (VARIANT vides).
     unsafe { service.Connect(&empty, &empty, &empty, &empty) }
-        .context("connexion au Planificateur de taches")?;
+        .context("connexion au Planificateur de tâches")?;
     Ok(service)
 }
 
@@ -127,7 +127,7 @@ impl TaskScheduler for WinTaskScheduler {
             Ok(t) => t,
             Err(err) if is_not_found_hr(err.code()) => return Ok(()),
             Err(err) => {
-                return Err(anyhow::Error::new(err).context(format!("lecture de la tache {path}")));
+                return Err(anyhow::Error::new(err).context(format!("lecture de la tâche {path}")));
             }
         };
 
@@ -135,14 +135,14 @@ impl TaskScheduler for WinTaskScheduler {
         match unsafe { task.SetEnabled(VARIANT_BOOL::from(enabled)) } {
             Ok(()) => Ok(()),
             Err(err) if err.code() == E_ACCESSDENIED => {
-                bail!("acces refuse par Windows pour modifier la tache {path}")
+                bail!("accès refusé par Windows pour modifier la tâche {path}")
             }
             Err(err) => Err(anyhow::Error::new(err).context(format!(
-                "echec de {} de la tache {path}",
+                "échec de {} de la tâche {path}",
                 if enabled {
-                    "reactivation"
+                    "réactivation"
                 } else {
-                    "desactivation"
+                    "désactivation"
                 }
             ))),
         }

@@ -29,7 +29,7 @@ fn root(hive: Hive) -> RegKey {
 impl RegistryStore for WinRegistry {
     fn read(&self, hive: Hive, subkey: &str, name: &str) -> Result<Option<RegData>> {
         let Some(key) = handle_not_found(root(hive).open_subkey(subkey), || {
-            format!("ouverture de la cle {subkey}")
+            format!("ouverture de la clé {subkey}")
         })?
         else {
             return Ok(None);
@@ -56,7 +56,7 @@ impl RegistryStore for WinRegistry {
                 Ok(Some(RegData::ExpandSz(s)))
             }
             other => {
-                bail!("type de valeur registre non supporte ({other:?}) pour {subkey}\\{name}")
+                bail!("type de valeur registre non supporté ({other:?}) pour {subkey}\\{name}")
             }
         }
     }
@@ -64,21 +64,21 @@ impl RegistryStore for WinRegistry {
     fn write(&self, hive: Hive, subkey: &str, name: &str, data: &RegData) -> Result<()> {
         let (key, _) = root(hive)
             .create_subkey(subkey)
-            .with_context(|| format!("creation/ouverture de la cle {subkey}"))?;
+            .with_context(|| format!("création/ouverture de la clé {subkey}"))?;
         match data {
             RegData::Dword(n) => key
                 .set_value(name, n)
-                .with_context(|| format!("ecriture DWORD {name}"))?,
+                .with_context(|| format!("écriture DWORD {name}"))?,
             RegData::Sz(s) => key
                 .set_value(name, s)
-                .with_context(|| format!("ecriture SZ {name}"))?,
+                .with_context(|| format!("écriture SZ {name}"))?,
             RegData::ExpandSz(s) => {
                 let raw = RegValue {
                     bytes: encode_utf16_nul(s)?,
                     vtype: REG_EXPAND_SZ,
                 };
                 key.set_raw_value(name, &raw)
-                    .with_context(|| format!("ecriture EXPAND_SZ {name}"))?;
+                    .with_context(|| format!("écriture EXPAND_SZ {name}"))?;
             }
         }
         Ok(())
@@ -87,7 +87,7 @@ impl RegistryStore for WinRegistry {
     fn delete_value(&self, hive: Hive, subkey: &str, name: &str) -> Result<()> {
         let Some(key) = handle_not_found(
             root(hive).open_subkey_with_flags(subkey, KEY_SET_VALUE),
-            || format!("ouverture en ecriture de la cle {subkey}"),
+            || format!("ouverture en écriture de la clé {subkey}"),
         )?
         else {
             return Ok(());
