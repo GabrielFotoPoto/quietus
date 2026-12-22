@@ -4,6 +4,9 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 
 ## [Unreleased]
 
+### Securite
+- **`serde_json` 1.0.154 -> 1.0.157** : corrige les avis RUSTSEC-2026-0649, RUSTSEC-2026-0650 et RUSTSEC-2026-0659 (bibliotheque utilisee pour lire et ecrire les sauvegardes). Aucun changement de format ni de comportement.
+
 ## [0.6.0] - 2026-11-29
 
 ### Interface en français accentué et dates lisibles
