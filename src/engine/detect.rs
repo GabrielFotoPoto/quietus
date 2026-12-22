@@ -2,7 +2,7 @@
 
 use crate::catalog;
 use crate::model::{Action, Hive, RegData, Tweak, TweakState, WindowsInfo};
-use crate::ports::{Ports, RegistryStore, ServiceStatus, TaskStatus};
+use crate::ports::{Ports, ProfileMatch, RegistryStore, ServiceStatus, TaskStatus};
 use std::collections::HashMap;
 
 const CURRENT_VERSION_SUBKEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
@@ -37,20 +37,25 @@ pub fn detect_windows_info(reg: &dyn RegistryStore) -> WindowsInfo {
 
 /// Evalue l'etat de tous les reglages du catalogue en tenant compte de la build
 /// Windows detectee et en chargeant les taches planifiees en un seul appel groupe.
-pub fn detect_all(ports: &Ports, tweaks: &[Tweak], build: Option<u32>) -> Vec<TweakState> {
+pub fn detect_all(
+    ports: &Ports,
+    tweaks: &[Tweak],
+    build: Option<u32>,
+    profile: ProfileMatch,
+) -> Vec<TweakState> {
     let task_paths = catalog::all_task_paths(tweaks);
     let task_states = if task_paths.is_empty() {
         HashMap::new()
     } else {
         ports.tasks.statuses(&task_paths).unwrap_or_default()
     };
-    let user_settings_allowed = ports.identity.profile_match().allows_user_settings();
+    let user_settings_allowed = profile.allows_user_settings();
     tweaks
         .iter()
         .map(|t| {
             if t.is_applicable(build) && t.is_user_scoped() && !user_settings_allowed {
                 // La valeur lue serait celle du mauvais profil : ne pas l'afficher.
-                TweakState::OtherProfile
+                TweakState::ProfileBlocked
             } else {
                 detect_one(ports, t, &task_states, build)
             }
@@ -140,7 +145,7 @@ mod tests {
     use super::*;
     use crate::model::{Hive, RegData};
     use crate::platform::fake::{FakePorts, FakeRegistry};
-    use crate::ports::{ProfileMatch, StartType};
+    use crate::ports::StartType;
 
     fn set_win_ver(reg: &FakeRegistry, edition: &str, display: &str, build: &str) {
         reg.set(
@@ -352,7 +357,6 @@ mod tests {
         let cat = catalog::catalog();
         for profile in [ProfileMatch::Different, ProfileMatch::Unknown] {
             let fake = FakePorts::new();
-            fake.identity.set(profile);
             // Valeur deja posee dans le mauvais profil : ne doit pas etre lue comme "desactive".
             fake.reg.set(
                 Hive::Hkcu,
@@ -360,11 +364,11 @@ mod tests {
                 "Enabled",
                 RegData::Dword(0),
             );
-            let states = detect_all(&fake.ports(), &cat, Some(26300));
+            let states = detect_all(&fake.ports(), &cat, Some(26300), profile);
             for (tweak, state) in cat.iter().zip(states) {
                 let expected_blocked = tweak.is_user_scoped() && tweak.is_applicable(Some(26300));
                 assert_eq!(
-                    state == TweakState::OtherProfile,
+                    state == TweakState::ProfileBlocked,
                     expected_blocked,
                     "{} : {state:?}",
                     tweak.id

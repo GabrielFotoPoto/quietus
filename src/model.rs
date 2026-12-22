@@ -249,8 +249,8 @@ pub enum TweakState {
     Partial,
     /// Reglage non applicable a la build Windows detectee.
     NotApplicable,
-    /// Reglage propre a l'utilisateur, bloque car Quietus s'execute sous un autre profil.
-    OtherProfile,
+    /// Reglage propre a l'utilisateur, bloque car le profil est different ou non verifie.
+    ProfileBlocked,
     /// Impossible de lire l'etat (ou chargement en cours).
     Unknown,
 }
@@ -258,7 +258,7 @@ pub enum TweakState {
 impl TweakState {
     /// Indique si le reglage peut etre coche et applique.
     pub fn is_selectable(self) -> bool {
-        !matches!(self, TweakState::NotApplicable | TweakState::OtherProfile)
+        !matches!(self, TweakState::NotApplicable | TweakState::ProfileBlocked)
     }
 }
 

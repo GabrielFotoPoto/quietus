@@ -45,8 +45,8 @@ pub struct FailedTweak {
 pub struct ApplyReport {
     pub applied_ids: Vec<String>,
     pub skipped_not_applicable: Vec<String>,
-    /// Reglages utilisateur refuses car Quietus s'execute sous un autre profil.
-    pub skipped_other_profile: Vec<String>,
+    /// Reglages utilisateur refuses car le profil est different ou non verifie.
+    pub skipped_profile_blocked: Vec<String>,
     pub max_effect: Effect,
     pub backup_path: Option<PathBuf>,
     pub restore_point: Option<RpOutcome>,
@@ -154,12 +154,12 @@ pub fn apply_selection(
     let user_settings_allowed = ports.identity.profile_match().allows_user_settings();
     let mut applicable = Vec::with_capacity(req.tweaks.len());
     let mut skipped_not_applicable = Vec::new();
-    let mut skipped_other_profile = Vec::new();
+    let mut skipped_profile_blocked = Vec::new();
     for &tweak in req.tweaks {
         if !tweak.is_applicable(req.build_number) {
             skipped_not_applicable.push(tweak.id.to_string());
         } else if tweak.is_user_scoped() && !user_settings_allowed {
-            skipped_other_profile.push(tweak.id.to_string());
+            skipped_profile_blocked.push(tweak.id.to_string());
         } else {
             applicable.push(tweak);
         }
@@ -167,7 +167,7 @@ pub fn apply_selection(
     if applicable.is_empty() {
         return Ok(ApplyReport {
             skipped_not_applicable,
-            skipped_other_profile,
+            skipped_profile_blocked,
             ..ApplyReport::default()
         });
     }
@@ -272,7 +272,7 @@ pub fn apply_selection(
     Ok(ApplyReport {
         applied_ids,
         skipped_not_applicable,
-        skipped_other_profile,
+        skipped_profile_blocked,
         max_effect,
         backup_path: final_path,
         restore_point: rp_outcome,
@@ -338,14 +338,24 @@ mod tests {
         let cat = catalog::catalog();
         let machine = cat.iter().find(|t| t.id == "allow_telemetry").unwrap();
         let user = cat.iter().find(|t| t.id == "advertising_id").unwrap();
+        let policy = cat.iter().find(|t| t.id == "feedback_policy").unwrap();
         // Reglage mixte HKCU + HKLM : bloque en entier, jamais applique a moitie.
-        let mixed = cat.iter().find(|t| t.id == "feedback_frequency").unwrap();
+        let (Action::Registry(user_ops), Action::Registry(machine_ops)) =
+            (&user.action, &policy.action)
+        else {
+            panic!("actions registre attendues");
+        };
+        let mixed = Tweak {
+            id: "zz_test_mixte",
+            action: Action::Registry([machine_ops.clone(), user_ops.clone()].concat()),
+            ..user.clone()
+        };
         for profile in [ProfileMatch::Different, ProfileMatch::Unknown] {
             let dir = temp_dir("profil");
             let fake = FakePorts::new();
             fake.identity.set(profile);
             let req = ApplyRequest {
-                tweaks: &[user, machine, mixed],
+                tweaks: &[user, machine, &mixed, policy],
                 catalog: &cat,
                 backup_dir: &dir,
                 create_restore_point: false,
@@ -354,12 +364,15 @@ mod tests {
             let cancel = AtomicBool::new(false);
             let report = apply_selection(&fake.ports(), &req, &cancel, &mut |_, _, _| {}).unwrap();
 
-            assert_eq!(report.applied_ids, vec!["allow_telemetry"]);
             assert_eq!(
-                report.skipped_other_profile,
-                vec!["advertising_id", "feedback_frequency"]
+                report.applied_ids,
+                vec!["allow_telemetry", "feedback_policy"]
             );
-            assert_eq!(fake.reg.writes().len(), 1);
+            assert_eq!(
+                report.skipped_profile_blocked,
+                vec!["advertising_id", "zz_test_mixte"]
+            );
+            assert_eq!(fake.reg.writes().len(), 2);
             let list = sessions::list_sessions_from(&dir).unwrap();
             assert!(list.entries[0]
                 .session
@@ -387,7 +400,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let report = apply_selection(&fake.ports(), &req, &cancel, &mut |_, _, _| {}).unwrap();
 
-        assert_eq!(report.skipped_other_profile, vec!["advertising_id"]);
+        assert_eq!(report.skipped_profile_blocked, vec!["advertising_id"]);
         assert!(fake.all_writes().is_empty());
         assert!(sessions::list_sessions_from(&dir)
             .unwrap()

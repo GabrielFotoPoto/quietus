@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct RestoreReport {
     pub session_created: String,
     pub restored_count: usize,
-    /// Reglages utilisateur non restaures car Quietus s'execute sous un autre profil.
-    pub skipped_other_profile: Vec<String>,
+    /// Reglages utilisateur non restaures car le profil est different ou non verifie.
+    pub skipped_profile_blocked: Vec<String>,
     pub errors: Vec<String>,
     pub cancelled: bool,
 }
@@ -217,7 +217,7 @@ pub fn restore_session(
         }
         on_progress(idx + 1, total, &tb.tweak_id);
         if tb.is_user_scoped() && !user_settings_allowed {
-            report.skipped_other_profile.push(tb.tweak_id.clone());
+            report.skipped_profile_blocked.push(tb.tweak_id.clone());
             continue;
         }
         match restore_tweak(ports, tb, catalog) {
@@ -341,6 +341,14 @@ mod tests {
             tweaks: vec![
                 capture(&fake.ports(), user, &empty).unwrap(),
                 capture(&fake.ports(), machine, &empty).unwrap(),
+                // Sauvegarde mixte : refusee en entier, partie machine comprise.
+                TweakBackup {
+                    tweak_id: "zz_test_mixte".into(),
+                    ops: [machine, user]
+                        .iter()
+                        .flat_map(|t| capture(&fake.ports(), t, &empty).unwrap().ops)
+                        .collect(),
+                },
             ],
         };
         for profile in [ProfileMatch::Different, ProfileMatch::Unknown] {
@@ -349,7 +357,10 @@ mod tests {
             let cancel = AtomicBool::new(false);
             let report = restore_session(&fake.ports(), &session, &cat, &cancel, &mut |_, _, _| {});
             assert_eq!(report.restored_count, 1);
-            assert_eq!(report.skipped_other_profile, vec!["advertising_id"]);
+            assert_eq!(
+                report.skipped_profile_blocked,
+                vec!["advertising_id", "zz_test_mixte"]
+            );
             assert!(report.errors.is_empty());
             assert!(fake.reg.writes().iter().all(|w| !w.contains("Hkcu")));
         }

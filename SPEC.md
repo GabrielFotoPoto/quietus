@@ -55,7 +55,8 @@ La detection d'etat, l'application et l'annulation en decoulent.
 Si Quietus s'execute sous un autre compte que le bureau ouvert (protection
 administrateur, elevation avec un autre compte) ou si la verification echoue, les
 reglages `HKCU` sont refuses. L'ecriture dans le profil du bureau n'est pas prise
-en charge a ce stade.
+en charge a ce stade. L'historique des sauvegardes est propre au compte qui execute
+Quietus : il n'est pas partage entre les deux profils.
 
 Sur edition Pro, `AllowTelemetry` ne descend pas officiellement a "Off" ; la
 desactivation du service DiagTrack complete la mesure. L'outil l'indique.

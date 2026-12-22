@@ -15,7 +15,7 @@ pub enum StateFilter {
     Disabled,
     Partial,
     NotApplicable,
-    OtherProfile,
+    ProfileBlocked,
     Unknown,
 }
 
@@ -26,7 +26,7 @@ impl StateFilter {
         StateFilter::Disabled,
         StateFilter::Partial,
         StateFilter::NotApplicable,
-        StateFilter::OtherProfile,
+        StateFilter::ProfileBlocked,
         StateFilter::Unknown,
     ];
 
@@ -37,7 +37,7 @@ impl StateFilter {
             StateFilter::Disabled => "Désactivé",
             StateFilter::Partial => "Partiel",
             StateFilter::NotApplicable => "Non applicable",
-            StateFilter::OtherProfile => "Autre profil",
+            StateFilter::ProfileBlocked => "Bloqué (profil)",
             StateFilter::Unknown => "Inconnu",
         }
     }
@@ -49,7 +49,7 @@ impl StateFilter {
             StateFilter::Disabled => state == TweakState::Disabled,
             StateFilter::Partial => state == TweakState::Partial,
             StateFilter::NotApplicable => state == TweakState::NotApplicable,
-            StateFilter::OtherProfile => state == TweakState::OtherProfile,
+            StateFilter::ProfileBlocked => state == TweakState::ProfileBlocked,
             StateFilter::Unknown => state == TweakState::Unknown,
         }
     }
@@ -248,6 +248,13 @@ pub fn profile_warning(profile: ProfileMatch) -> Option<&'static str> {
     }
 }
 
+/// Portee de l'historique quand `%LOCALAPPDATA%` n'est pas (ou peut-etre pas) celui de l'utilisateur.
+pub fn backups_scope_notice(profile: ProfileMatch) -> Option<&'static str> {
+    (!profile.allows_user_settings()).then_some(
+        "Seules les sauvegardes du compte utilisé par Quietus sont visibles. Celles créées sous un autre compte restent dans son profil.",
+    )
+}
+
 /// Nom court de ruche registre (`HKLM` / `HKCU`).
 pub fn hive_short(hive: Hive) -> &'static str {
     match hive {
@@ -317,12 +324,12 @@ mod tests {
         let cat = catalog::catalog();
         let ads = cat.iter().find(|t| t.id == "advertising_id").unwrap();
         let recall = cat.iter().find(|t| t.id == "recall_snapshots").unwrap();
-        assert!(!Profile::Prudent.selects(ads, TweakState::OtherProfile));
-        assert!(!Profile::Complet.selects(ads, TweakState::OtherProfile));
+        assert!(!Profile::Prudent.selects(ads, TweakState::ProfileBlocked));
+        assert!(!Profile::Complet.selects(ads, TweakState::ProfileBlocked));
         assert!(!Profile::Prudent.selects(recall, TweakState::Enabled));
         assert!(Profile::Complet.selects(recall, TweakState::Enabled));
-        assert!(StateFilter::OtherProfile.matches(TweakState::OtherProfile));
-        assert!(!StateFilter::NotApplicable.matches(TweakState::OtherProfile));
+        assert!(StateFilter::ProfileBlocked.matches(TweakState::ProfileBlocked));
+        assert!(!StateFilter::NotApplicable.matches(TweakState::ProfileBlocked));
     }
 
     #[test]

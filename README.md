@@ -44,10 +44,10 @@ l'utilisateur **choisir** ce qu'il desactive. Chaque modification est
 ## Apercu
 
 ![Ecran principal de Quietus](docs/screenshots/accueil.png)
-*Écran principal - bandeau Édition / Build Windows, profils rapides, recherche, filtres, catalogue de 22 réglages par catégorie et panneau de détail avec remarque MCO.*
+*Écran principal (version 0.6.0) - bandeau Édition / Build Windows, profils rapides, recherche, filtres, catalogue de 22 réglages par catégorie et panneau de détail avec remarque MCO.*
 
 ![Fenetre de confirmation avant application](docs/screenshots/confirmation.png)
-*Fenêtre de confirmation - récapitulatif des réglages sélectionnés (Profil Prudent), conseil de fermeture de session et option de création d'un point de restauration système Windows.*
+*Fenêtre de confirmation - récapitulatif des réglages sélectionnés (Profil Prudent), conseil de fermeture de session et option de création d'un point de restauration système Windows. Capture de la version 0.6.0 : depuis, Recall ne fait plus partie du Profil Prudent et affiche un avertissement.*
 
 ![Fenetre de restauration d'une sauvegarde](docs/screenshots/restaurer.png)
 *Fenêtre de restauration - choix d'une session sauvegardée en heure locale, détail des réglages contenus, restauration ou suppression confirmée.*
@@ -65,11 +65,17 @@ Une fenetre s'ouvre avec :
 - Un **bandeau Edition / Build Windows** masquable affichant la version detectee et la note de prise en charge d'`AllowTelemetry` / MCO.
 - Trois **profils rapides** (**Profil Prudent**, **Profil Complet**, **Tout decocher**) pour pre-selectionner les reglages applicables non encore desactives.
 - Une **barre de recherche et de filtres** (texte libre sur nom, id, cle registre, service ou tache ; filtres par **Categorie**, **Etat** et **Risque**).
-- Les **22 reglages** regroupes en 8 categories repliables (les reglages incompatibles avec la build Windows courante sont grises et marques **Non applicable**), avec le panneau de detail a droite incluant l'effet attendu (`Immediat` / `Fermeture de session` / `Redemarrage`), la portee Windows, les remarques MCO et un **Apercu technique** depliable listant chaque cle registre, service ou tache.
+- Les **24 reglages** regroupes en 8 categories repliables (les reglages incompatibles avec la build Windows courante sont grises et marques **Non applicable**), avec le panneau de detail a droite incluant l'effet attendu (`Immediat` / `Fermeture de session` / `Redemarrage`), la portee Windows, les remarques MCO et un **Apercu technique** depliable listant chaque cle registre, service ou tache.
 
 Cochez ce que vous voulez desactiver puis cliquez sur **Appliquer la selection** : une fenetre recapitule la liste avant confirmation (avec option de creer un point de restauration systeme Windows). Le bouton **Restaurer...** permet de choisir une sauvegarde anterieure pour remettre ses reglages a leur etat initial ou de supprimer d'anciennes sauvegardes apres confirmation.
 
-Les sauvegardes sont ecrites dans `%LOCALAPPDATA%\Quietus\backups`.
+Les sauvegardes sont ecrites dans `%LOCALAPPDATA%\Quietus\backups`, dans le profil du compte
+qui execute Quietus. Si ce compte change (protection administrateur activee ou
+desactivee, elevation avec un autre compte), les sauvegardes creees sous l'autre compte
+ne sont pas visibles, reglages machine compris : elles restent dans son profil.
+
+Pour revenir a l'etat d'origine apres plusieurs applications, restaurez les sauvegardes
+de la plus recente a la plus ancienne.
 
 ## Au premier lancement (SmartScreen)
 
@@ -98,7 +104,7 @@ a besoin des droits machine pour certains reglages.
 
 ## Portee et architecture
 
-Catalogue de **22 reglages** de niveau **Sur** et **Modere** repartis en 8 categories
+Catalogue de **24 reglages** de niveau **Sur** et **Modere** repartis en 8 categories
 (**Telemetrie coeur**, **IA & assistants**, **Recherche & widgets**, **Navigateur Edge**,
 **Rapports & retours**, **Publicite & personnalisation**, **Vie privee d'usage**,
 **Localisation**), dont les valeurs d'origine sont sauvegardees, et appliques par des appels **Win32 / COM natifs**
@@ -119,8 +125,8 @@ Catalogue de **22 reglages** de niveau **Sur** et **Modere** repartis en 8 categ
   a la build detectee.
 - **Profil utilisateur verifie** : si Quietus s'execute sous un autre compte que le
   bureau ouvert (protection administrateur de Windows 11, ou elevation avec un
-  autre compte), les reglages propres a l'utilisateur (`HKCU`) sont bloques
-  (**Autre profil**), a l'application comme a la restauration. Les reglages
+  autre compte), ou si la verification echoue, les reglages propres a l'utilisateur (`HKCU`) sont bloques
+  (**Bloque (profil)**), a l'application comme a la restauration. Les reglages
   machine restent disponibles.
 - **Points de restauration (`SRSetRestorePointW`)** : creation optionnelle avant
   application dans le respect de la limite native Windows de 24 h (aucune

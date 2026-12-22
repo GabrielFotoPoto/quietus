@@ -1,4 +1,4 @@
-//! Catalogue des 22 reglages de confidentialite Windows 11 et listes blanches
+//! Catalogue des 24 reglages de confidentialite Windows 11 et listes blanches
 //! derivees (registre, taches planifiees, services) pour la validation stricte.
 
 use crate::model::{
@@ -49,7 +49,7 @@ fn service(name: &'static str) -> Action {
     }])
 }
 
-/// Construit le catalogue complet des 22 reglages Windows 11.
+/// Construit le catalogue complet des 24 reglages Windows 11.
 pub fn catalog() -> Vec<Tweak> {
     use Category::*;
     use Effect::*;
@@ -121,7 +121,7 @@ pub fn catalog() -> Vec<Tweak> {
             category: TelemetrieCoeur,
             risk: Modere,
             description: "Tâches qui analysent le système et les apps pour la télémétrie de compatibilité.",
-            impact: "Stoppe l'analyse de compatibilité planifiée. Sans effet sur l'usage courant. La tâche MareBackup est aussi désactivée : elle prépare également la sauvegarde de la liste de vos applications.",
+            impact: "Stoppe l'analyse de compatibilité planifiée. Sans effet sur l'usage courant.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -132,7 +132,20 @@ pub fn catalog() -> Vec<Tweak> {
                 r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser Exp",
                 r"\Microsoft\Windows\Application Experience\ProgramDataUpdater",
                 r"\Microsoft\Windows\Application Experience\StartupAppTask",
-                // Lance aussi `appraiser.dll -f:DoScheduledTelemetryRun` (constate en 25H2).
+            ]),
+        },
+        // Reglage distinct de `appraiser_tasks` : une sauvegarde 0.6.0 doit suffire a tout retablir.
+        Tweak {
+            id: "marebackup_task",
+            name: "Tâche MareBackup (inventaire et compatibilité)",
+            category: TelemetrieCoeur,
+            risk: Modere,
+            description: "Tâche qui lance un inventaire des logiciels et la même analyse de compatibilité que les tâches d'évaluation.",
+            impact: "Stoppe un inventaire des logiciels et une analyse de compatibilité. Cette tâche prépare aussi la sauvegarde de la liste de vos applications.",
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
+            action: Action::ScheduledTasks(vec![
                 r"\Microsoft\Windows\Application Experience\MareBackup",
             ]),
         },
@@ -299,20 +312,29 @@ pub fn catalog() -> Vec<Tweak> {
             mco_note: None,
             effect: Immediat,
             applies_to: None,
-            action: reg(vec![
-                dword(
-                    Hkcu,
-                    r"Software\Microsoft\Siuf\Rules",
-                    "NumberOfSIUFInPeriod",
-                    0,
-                ),
-                dword(
-                    Hklm,
-                    r"SOFTWARE\Policies\Microsoft\Windows\DataCollection",
-                    "DoNotShowFeedbackNotifications",
-                    1,
-                ),
-            ]),
+            action: reg(vec![dword(
+                Hkcu,
+                r"Software\Microsoft\Siuf\Rules",
+                "NumberOfSIUFInPeriod",
+                0,
+            )]),
+        },
+        Tweak {
+            id: "feedback_policy",
+            name: "Notifications de demande d'avis (toute la machine)",
+            category: RapportsEtRetours,
+            risk: Sur,
+            description: "Stratégie Windows qui masque les demandes d'avis, quel que soit le compte.",
+            impact: "Bloque par stratégie les demandes d'avis de Windows pour tous les comptes de ce PC.",
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
+            action: reg(vec![dword(
+                Hklm,
+                r"SOFTWARE\Policies\Microsoft\Windows\DataCollection",
+                "DoNotShowFeedbackNotifications",
+                1,
+            )]),
         },
         Tweak {
             id: "feedback_tasks",
@@ -590,9 +612,9 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_has_22_unique_tweaks_and_native_services() {
+    fn catalog_has_24_unique_tweaks_and_native_services() {
         let items = catalog();
-        assert_eq!(items.len(), 22);
+        assert_eq!(items.len(), 24);
         let mut seen = HashSet::new();
         for t in &items {
             assert!(!t.id.trim().is_empty(), "id vide");
@@ -695,13 +717,28 @@ mod tests {
             "DoNotShowFeedbackNotifications",
             &cat
         ));
-        // Les sauvegardes 0.6.0 et anterieures doivent rester restaurables.
-        assert!(is_known_registry_op(
-            Hive::Hkcu,
-            r"Software\Microsoft\Siuf\Rules",
-            "NumberOfSIUFInPeriod",
-            &cat
-        ));
+    }
+
+    #[test]
+    fn additions_are_separate_settings_so_a_060_backup_restores_everything() {
+        let cat = catalog();
+        let find = |id: &str| cat.iter().find(|t| t.id == id).unwrap();
+        // Contenu fige de la 0.6.0 : y ajouter une operation casserait le retour a l'origine.
+        assert!(
+            matches!(&find("feedback_frequency").action, Action::Registry(ops)
+            if ops.len() == 1 && ops[0].name == "NumberOfSIUFInPeriod")
+        );
+        assert!(
+            matches!(&find("appraiser_tasks").action, Action::ScheduledTasks(p)
+            if p.len() == 4 && !p.iter().any(|t| t.ends_with("MareBackup")))
+        );
+        assert!(!find("feedback_policy").is_user_scoped());
+        // Aucun reglage du catalogue ne melange valeurs utilisateur et machine.
+        for t in &cat {
+            if let Action::Registry(ops) = &t.action {
+                assert!(ops.iter().all(|op| op.hive == ops[0].hive), "{}", t.id);
+            }
+        }
     }
 
     #[test]
