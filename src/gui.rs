@@ -6,9 +6,10 @@ use crate::engine::apply::ApplyReport;
 use crate::engine::backup::RestoreReport;
 use crate::model::{BackupEntry, Category, Effect, Risk, Tweak, TweakState, WindowsInfo};
 use crate::platform;
-use crate::ports::RpOutcome;
+use crate::ports::{ProfileMatch, RpOutcome};
 use crate::ui_filters::{
-    date_lisible, technical_preview_lines, FilterCriteria, Profile, RiskFilter, StateFilter,
+    date_lisible, profile_warning, technical_preview_lines, FilterCriteria, Profile, RiskFilter,
+    StateFilter,
 };
 use crate::worker::{Event, Job, WorkerHandle};
 use eframe::egui;
@@ -80,6 +81,7 @@ pub struct QuietusApp {
     status: String,
     elevated: bool,
     windows_info: WindowsInfo,
+    profile: ProfileMatch,
     show_os_banner: bool,
     filters: FilterCriteria,
     busy: Option<BusyState>,
@@ -115,6 +117,7 @@ impl QuietusApp {
             status: "Chargement des états en cours...".into(),
             elevated: true,
             windows_info: WindowsInfo::default(),
+            profile: ProfileMatch::Same,
             show_os_banner: true,
             filters: FilterCriteria::default(),
             busy: Some(BusyState::new(BusyKind::Refresh)),
@@ -153,7 +156,7 @@ impl QuietusApp {
     fn set_visible_category(&mut self, cat: Category, selected: bool) {
         for row in &mut self.rows {
             if row.tweak.category == cat
-                && row.state != TweakState::NotApplicable
+                && row.state.is_selectable()
                 && self.filters.matches(&row.tweak, row.state)
             {
                 row.selected = selected;
@@ -185,7 +188,7 @@ impl QuietusApp {
     fn apply_states(&mut self, states: Vec<TweakState>) {
         for (row, state) in self.rows.iter_mut().zip(states) {
             row.state = state;
-            if state == TweakState::NotApplicable {
+            if !state.is_selectable() {
                 row.selected = false;
             }
         }
@@ -197,10 +200,12 @@ impl QuietusApp {
                 states,
                 elevated,
                 windows_info,
+                profile,
             } => {
                 self.apply_states(states);
                 self.elevated = elevated;
                 self.windows_info = windows_info;
+                self.profile = profile;
                 self.busy = None;
                 self.status = "États actualisés.".into();
             }
@@ -305,7 +310,7 @@ impl QuietusApp {
         let tweak_ids: Vec<String> = self
             .rows
             .iter()
-            .filter(|r| r.selected && r.state != TweakState::NotApplicable)
+            .filter(|r| r.selected && r.state.is_selectable())
             .map(|r| r.tweak.id.to_string())
             .collect();
         if tweak_ids.is_empty() {
@@ -335,6 +340,10 @@ impl QuietusApp {
                     RED,
                     "Droits administrateur manquants : les réglages machine échoueront. Relancez en administrateur.",
                 );
+            }
+
+            if let Some(warning) = profile_warning(self.profile) {
+                ui.colored_label(ORANGE, warning);
             }
 
             if self.show_os_banner {
@@ -594,13 +603,13 @@ impl QuietusApp {
                         .id_salt(cat.label())
                         .default_open(true)
                         .show(ui, |ui| {
-                            let has_applicable = cat_indices
+                            let has_selectable = cat_indices
                                 .iter()
-                                .any(|&i| self.rows[i].state != TweakState::NotApplicable);
+                                .any(|&i| self.rows[i].state.is_selectable());
                             ui.horizontal(|ui| {
                                 if ui
                                     .add_enabled(
-                                        idle && has_applicable,
+                                        idle && has_selectable,
                                         egui::Button::new("Tout cocher").small(),
                                     )
                                     .clicked()
@@ -609,7 +618,7 @@ impl QuietusApp {
                                 }
                                 if ui
                                     .add_enabled(
-                                        idle && has_applicable,
+                                        idle && has_selectable,
                                         egui::Button::new("Tout décocher").small(),
                                     )
                                     .clicked()
@@ -618,17 +627,17 @@ impl QuietusApp {
                                 }
                             });
                             for i in cat_indices {
-                                let is_na = self.rows[i].state == TweakState::NotApplicable;
+                                let selectable = self.rows[i].state.is_selectable();
                                 ui.horizontal(|ui| {
                                     ui.add_enabled(
-                                        idle && !is_na,
+                                        idle && selectable,
                                         egui::Checkbox::new(&mut self.rows[i].selected, ""),
                                     );
                                     state_badge(ui, self.rows[i].state);
-                                    let name_text = if is_na {
-                                        egui::RichText::new(self.rows[i].tweak.name).color(MUTED)
-                                    } else {
+                                    let name_text = if selectable {
                                         egui::RichText::new(self.rows[i].tweak.name)
+                                    } else {
+                                        egui::RichText::new(self.rows[i].tweak.name).color(MUTED)
                                     };
                                     if ui.selectable_label(self.focused == i, name_text).clicked() {
                                         self.focused = i;
@@ -650,16 +659,22 @@ impl QuietusApp {
         let selected: Vec<&'static str> = self
             .rows
             .iter()
-            .filter(|r| r.selected && r.state != TweakState::NotApplicable)
+            .filter(|r| r.selected && r.state.is_selectable())
             .map(|r| r.tweak.name)
             .collect();
         let max_effect = self
             .rows
             .iter()
-            .filter(|r| r.selected && r.state != TweakState::NotApplicable)
+            .filter(|r| r.selected && r.state.is_selectable())
             .map(|r| r.tweak.effect)
             .max()
             .unwrap_or(Effect::Immediat);
+        let data_loss_warnings: Vec<&'static str> = self
+            .rows
+            .iter()
+            .filter(|r| r.selected && r.state.is_selectable())
+            .filter_map(|r| catalog::data_loss_warning(r.tweak.id))
+            .collect();
         let mut do_apply = false;
 
         egui::Window::new("Confirmer l'application")
@@ -680,6 +695,10 @@ impl QuietusApp {
                             ui.label(format!("- {n}"));
                         }
                     });
+                for warning in &data_loss_warnings {
+                    ui.add_space(4.0);
+                    ui.colored_label(RED, *warning);
+                }
                 match max_effect {
                     Effect::Redemarrage => {
                         ui.add_space(4.0);
@@ -930,6 +949,12 @@ fn format_apply_report(report: &ApplyReport) -> String {
             report.skipped_not_applicable.len()
         ));
     }
+    if !report.skipped_other_profile.is_empty() {
+        parts.push(format!(
+            "{} réglage(s) ignoré(s) (propres à votre compte, profil différent).",
+            report.skipped_other_profile.len()
+        ));
+    }
     if let Some(path) = &report.backup_path {
         parts.push(format!("Sauvegarde : {}.", path.display()));
     }
@@ -950,7 +975,7 @@ fn format_apply_report(report: &ApplyReport) -> String {
 
 fn format_restore_report(report: &RestoreReport) -> String {
     let date = date_lisible(&report.session_created);
-    if report.cancelled {
+    let mut text = if report.cancelled {
         format!(
             "Restauration ({date}) annulée : {} réglage(s) remis à leur état antérieur.",
             report.restored_count
@@ -966,7 +991,14 @@ fn format_restore_report(report: &RestoreReport) -> String {
             report.restored_count,
             report.errors.join(", ")
         )
+    };
+    if !report.skipped_other_profile.is_empty() {
+        text.push_str(&format!(
+            " {} réglage(s) non restauré(s) : ils appartiennent à un autre profil. La sauvegarde est conservée.",
+            report.skipped_other_profile.len()
+        ));
     }
+    text
 }
 
 fn state_badge(ui: &mut egui::Ui, s: TweakState) {
@@ -975,6 +1007,7 @@ fn state_badge(ui: &mut egui::Ui, s: TweakState) {
         TweakState::Enabled => ("actif", ORANGE),
         TweakState::Partial => ("partiel", AMBER),
         TweakState::NotApplicable => ("non applicable", MUTED),
+        TweakState::OtherProfile => ("autre profil", MUTED),
         TweakState::Unknown => ("inconnu", Color32::GRAY),
     };
     ui.label(egui::RichText::new(txt).color(col).monospace());
@@ -1034,6 +1067,7 @@ mod tests {
         let ok = RestoreReport {
             session_created: "2026-10-01 10:00:00".to_string(),
             restored_count: 3,
+            skipped_other_profile: Vec::new(),
             errors: Vec::new(),
             cancelled: false,
         };
@@ -1045,6 +1079,7 @@ mod tests {
         let cancelled = RestoreReport {
             session_created: "2026-10-13T21:39:39.980702400+02:00".to_string(),
             restored_count: 1,
+            skipped_other_profile: Vec::new(),
             errors: Vec::new(),
             cancelled: true,
         };
@@ -1056,6 +1091,7 @@ mod tests {
         let invalid = RestoreReport {
             session_created: "date brute".to_string(),
             restored_count: 1,
+            skipped_other_profile: Vec::new(),
             errors: vec!["diagtrack_service (erreur)".to_string()],
             cancelled: false,
         };
@@ -1063,5 +1099,22 @@ mod tests {
             format_restore_report(&invalid),
             "Restauration partielle (date brute, 1 ok) ; erreurs : diagtrack_service (erreur)"
         );
+    }
+
+    #[test]
+    fn reports_mention_settings_skipped_for_another_profile() {
+        let skipped = vec!["advertising_id".to_string(), "inking_typing".to_string()];
+        let applied = format_apply_report(&ApplyReport {
+            skipped_other_profile: skipped.clone(),
+            ..ApplyReport::default()
+        });
+        assert!(applied.contains("2 réglage(s) ignoré(s) (propres à votre compte"));
+
+        let restored = format_restore_report(&RestoreReport {
+            skipped_other_profile: skipped,
+            ..RestoreReport::default()
+        });
+        assert!(restored.contains("2 réglage(s) non restauré(s)"));
+        assert!(restored.contains("La sauvegarde est conservée."));
     }
 }

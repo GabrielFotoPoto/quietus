@@ -4,6 +4,7 @@
 
 pub mod com;
 pub mod handles;
+pub mod identity;
 pub mod registry;
 pub mod restore_point;
 pub mod scm;
@@ -18,5 +19,6 @@ pub fn native_ports() -> Ports {
         svc: Arc::new(scm::WinServices),
         tasks: Arc::new(task_scheduler::WinTaskScheduler),
         rp: Arc::new(restore_point::WinRestorePoint::new()),
+        identity: Arc::new(identity::WinSessionIdentity),
     }
 }

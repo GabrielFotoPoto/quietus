@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct RestoreReport {
     pub session_created: String,
     pub restored_count: usize,
+    /// Reglages utilisateur non restaures car Quietus s'execute sous un autre profil.
+    pub skipped_other_profile: Vec<String>,
     pub errors: Vec<String>,
     pub cancelled: bool,
 }
@@ -206,6 +208,7 @@ pub fn restore_session(
         session_created: session.created.clone(),
         ..RestoreReport::default()
     };
+    let user_settings_allowed = ports.identity.profile_match().allows_user_settings();
     let total = session.tweaks.len();
     for (idx, tb) in session.tweaks.iter().enumerate() {
         if cancel.load(Ordering::Acquire) {
@@ -213,6 +216,10 @@ pub fn restore_session(
             break;
         }
         on_progress(idx + 1, total, &tb.tweak_id);
+        if tb.is_user_scoped() && !user_settings_allowed {
+            report.skipped_other_profile.push(tb.tweak_id.clone());
+            continue;
+        }
         match restore_tweak(ports, tb, catalog) {
             Ok(()) => report.restored_count += 1,
             Err(err) => report.errors.push(format!("{} ({err})", tb.tweak_id)),
@@ -226,6 +233,7 @@ mod tests {
     use super::*;
     use crate::model::{Hive, SessionStatus};
     use crate::platform::fake::FakePorts;
+    use crate::ports::ProfileMatch;
 
     #[test]
     fn capture_fails_explicitly_on_unknown_task_status() {
@@ -317,6 +325,34 @@ mod tests {
         assert!(restore_tweak(&fake.ports(), &bad_v1_boot, &cat).is_err());
 
         assert!(fake.all_writes().is_empty());
+    }
+
+    #[test]
+    fn security_restore_never_writes_user_settings_into_another_profile() {
+        let cat = catalog::catalog();
+        let machine = cat.iter().find(|t| t.id == "allow_telemetry").unwrap();
+        let user = cat.iter().find(|t| t.id == "advertising_id").unwrap();
+        let fake = FakePorts::new();
+        let empty = HashMap::new();
+        let session = Session {
+            version: 2,
+            status: Default::default(),
+            created: "2026-12-22 10:00:00".into(),
+            tweaks: vec![
+                capture(&fake.ports(), user, &empty).unwrap(),
+                capture(&fake.ports(), machine, &empty).unwrap(),
+            ],
+        };
+        for profile in [ProfileMatch::Different, ProfileMatch::Unknown] {
+            let fake = FakePorts::new();
+            fake.identity.set(profile);
+            let cancel = AtomicBool::new(false);
+            let report = restore_session(&fake.ports(), &session, &cat, &cancel, &mut |_, _, _| {});
+            assert_eq!(report.restored_count, 1);
+            assert_eq!(report.skipped_other_profile, vec!["advertising_id"]);
+            assert!(report.errors.is_empty());
+            assert!(fake.reg.writes().iter().all(|w| !w.contains("Hkcu")));
+        }
     }
 
     #[test]

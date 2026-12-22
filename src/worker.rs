@@ -7,7 +7,7 @@ use crate::engine::backup::{self, RestoreReport};
 use crate::engine::{detect, sessions};
 use crate::model::{BackupEntry, SessionList, Tweak, TweakState, WindowsInfo};
 use crate::platform;
-use crate::ports::Ports;
+use crate::ports::{Ports, ProfileMatch};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,6 +50,7 @@ pub enum Event {
         states: Vec<TweakState>,
         elevated: bool,
         windows_info: WindowsInfo,
+        profile: ProfileMatch,
     },
     Progress {
         current: usize,
@@ -191,6 +192,7 @@ fn run_job(
             let windows_info = detect::detect_windows_info(ports.reg.as_ref());
             let states = detect::detect_all(ports, catalog, windows_info.build_number);
             let elevated = platform::is_elevated();
+            let profile = ports.identity.profile_match();
             emit(
                 ev_tx,
                 repaint,
@@ -198,6 +200,7 @@ fn run_job(
                     states,
                     elevated,
                     windows_info,
+                    profile,
                 },
             );
         }

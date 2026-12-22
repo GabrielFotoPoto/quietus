@@ -4,6 +4,15 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 
 ## [Unreleased]
 
+### Fiabilite sur Windows 11 24H2 a 26H2
+- **Profil utilisateur verifie avant tout reglage `HKCU`** : quand Quietus s'execute sous un autre compte que le bureau ouvert (protection administrateur de Windows 11, elevation avec un autre compte) ou que la verification echoue, les reglages propres a l'utilisateur sont marques `autre profil` et refuses a l'application comme a la restauration. Les reglages machine restent disponibles. Les comptes sont compares en memoire : aucun identifiant n'est affiche, enregistre ni transmis.
+- **Recall** : avertissement avant application, car la strategie `DisableAIDataAnalysis` fait supprimer par Windows les captures deja enregistrees. Le reglage passe de `Sur` a `Modere` et sort du Profil Prudent ; la mention `100 % reversible` est retiree.
+- **Taches de compatibilite** : ajout de `MareBackup`, qui contient la meme commande de telemetrie que la tache `Microsoft Compatibility Appraiser`.
+- **Demandes de retour d'experience** : ajout de la strategie machine documentee `DoNotShowFeedbackNotifications`.
+- **Textes** : Copilot 23H2 et historique d'activite (vue Timeline retiree par Microsoft) actualises ; README complete sur Smart App Control et la 26H2.
+- **Apres mise a jour** : les demandes de retour et les taches de compatibilite deja desactivees peuvent passer a l'etat `partiel` ; il suffit de les reappliquer. Les sauvegardes existantes restent restaurables.
+- **Non verifie** : comportement reel sous protection administrateur et sur Windows 11 26H2.
+
 ### Securite
 - **`serde_json` 1.0.154 -> 1.0.157** : corrige les avis RUSTSEC-2026-0649, RUSTSEC-2026-0650 et RUSTSEC-2026-0659 (bibliotheque utilisee pour lire et ecrire les sauvegardes). Aucun changement de format ni de comportement.
 

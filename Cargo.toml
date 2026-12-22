@@ -23,6 +23,8 @@ windows = { version = "0.62", features = [
     "Win32_System_Ole",
     "Win32_System_TaskScheduler",
     "Win32_System_Restore",
+    "Win32_System_RemoteDesktop",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [build-dependencies]

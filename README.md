@@ -37,7 +37,7 @@ l'utilisateur **choisir** ce qu'il desactive. Chaque modification est
 ## Principes
 
 - **Ne casse pas l'OS** : uniquement des reglages documentes et compris.
-- **Reversibilite** : sauvegarde automatique de l'etat anterieur (JSON local + point de restauration systeme Windows optionnel), fenetre **"Restaurer..."** permettant de choisir quelle session restaurer.
+- **Reversibilite des reglages** : sauvegarde automatique de l'etat anterieur (JSON local + point de restauration systeme Windows optionnel), fenetre **"Restaurer..."** permettant de choisir quelle session restaurer. Exception signalee avant application : desactiver **Recall** fait supprimer par Windows les captures deja enregistrees, que la restauration ne peut pas recuperer.
 - **Transparence** : description + impact + niveau de risque pour chaque reglage.
 - **Consentement** : rien n'est applique sans action explicite de l'utilisateur.
 
@@ -88,6 +88,11 @@ Deux facons de passer l'avertissement :
 - **Executer quand meme** : sur l'ecran SmartScreen, cliquer sur
   **"Informations complementaires"** puis **"Executer quand meme"**.
 
+**Smart App Control** : si cette protection de Windows 11 est active, elle peut
+bloquer Quietus (programme non signe) sans proposer "Executer quand meme".
+Quietus ne la contourne pas et ne demande pas de la desactiver ; la solution
+durable est la signature du binaire, qui n'est pas encore en place.
+
 L'invite **administrateur** (UAC) jaune qui suit est, elle, **voulue** : l'outil
 a besoin des droits machine pour certains reglages.
 
@@ -96,7 +101,7 @@ a besoin des droits machine pour certains reglages.
 Catalogue de **22 reglages** de niveau **Sur** et **Modere** repartis en 8 categories
 (**Telemetrie coeur**, **IA & assistants**, **Recherche & widgets**, **Navigateur Edge**,
 **Rapports & retours**, **Publicite & personnalisation**, **Vie privee d'usage**,
-**Localisation**), tous reversibles et appliques par des appels **Win32 / COM natifs**
+**Localisation**), dont les valeurs d'origine sont sauvegardees, et appliques par des appels **Win32 / COM natifs**
 (aucun appel `powershell.exe` ni shell externe) :
 - **Registre (`winreg`)** : AllowTelemetry, Copilot 23H2, Recall (captures, 24H2+),
   Click to Do (24H2+), Widgets, recherche web Bing dans Demarrer, Points forts de la
@@ -112,6 +117,11 @@ Catalogue de **22 reglages** de niveau **Sur** et **Modere** repartis en 8 categ
 - **Detection edition / build Windows** : filtrage par plage de builds (`BuildRange`),
   etat `Non applicable` et refus defensif cote moteur si un reglage ne s'applique pas
   a la build detectee.
+- **Profil utilisateur verifie** : si Quietus s'execute sous un autre compte que le
+  bureau ouvert (protection administrateur de Windows 11, ou elevation avec un
+  autre compte), les reglages propres a l'utilisateur (`HKCU`) sont bloques
+  (**Autre profil**), a l'application comme a la restauration. Les reglages
+  machine restent disponibles.
 - **Points de restauration (`SRSetRestorePointW`)** : creation optionnelle avant
   application dans le respect de la limite native Windows de 24 h (aucune
   modification de `SystemRestoreCreationFrequency`).
@@ -125,6 +135,10 @@ Catalogue de **22 reglages** de niveau **Sur** et **Modere** repartis en 8 categ
 > `DiagTrack` completent neanmoins fortement la mesure. Sur **Enterprise / Education / Server**,
 > la valeur `0` est prise en charge mais peut couper les rapports Windows Update for Business,
 > Autopatch et Endpoint Analytics (qui exigent au moins `1`).
+
+> **Versions de Windows** : catalogue concu pour Windows 11 23H2 a 26H2. La **26H2**
+> (build 26300) est couverte par les tests unitaires, mais n'a **pas encore ete
+> testee en conditions reelles**, pas plus que la protection administrateur.
 
 ## Compilation et tests
 
