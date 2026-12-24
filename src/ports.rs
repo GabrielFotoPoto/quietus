@@ -58,6 +58,38 @@ pub enum RpOutcome {
     Disabled,
 }
 
+/// Correspondance entre le compte qui execute Quietus et celui du bureau Windows ouvert.
+/// Ils different sous la protection administrateur ou apres une elevation avec un autre compte :
+/// `HKEY_CURRENT_USER` designe alors le profil d'elevation, pas celui de l'utilisateur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileMatch {
+    Same,
+    Different,
+    Unknown,
+}
+
+impl ProfileMatch {
+    /// Compare les SID binaires du processus et du bureau (`None` = illisible).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn from_sids(process: Option<&[u8]>, desktop: Option<&[u8]>) -> Self {
+        match (process, desktop) {
+            (Some(p), Some(d)) if p == d => ProfileMatch::Same,
+            (Some(_), Some(_)) => ProfileMatch::Different,
+            _ => ProfileMatch::Unknown,
+        }
+    }
+
+    /// Refus par defaut : seul un profil identique et verifie autorise les reglages utilisateur.
+    pub fn allows_user_settings(self) -> bool {
+        self == ProfileMatch::Same
+    }
+}
+
+/// Identification du compte proprietaire de la session Windows ouverte.
+pub trait SessionIdentity: Send + Sync {
+    fn profile_match(&self) -> ProfileMatch;
+}
+
 /// Acces au registre Windows.
 pub trait RegistryStore: Send + Sync {
     fn read(&self, hive: Hive, subkey: &str, name: &str) -> Result<Option<RegData>>;
@@ -92,4 +124,28 @@ pub struct Ports {
     pub svc: Arc<dyn ServiceController>,
     pub tasks: Arc<dyn TaskScheduler>,
     pub rp: Arc<dyn RestorePointProvider>,
+    pub identity: Arc<dyn SessionIdentity>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn security_profile_match_only_allows_user_settings_for_identical_known_sids() {
+        let user: &[u8] = &[1, 5, 0, 1];
+        let admin: &[u8] = &[1, 5, 0, 2];
+        let cases = [
+            (Some(user), Some(user), ProfileMatch::Same, true),
+            (Some(admin), Some(user), ProfileMatch::Different, false),
+            (None, Some(user), ProfileMatch::Unknown, false),
+            (Some(user), None, ProfileMatch::Unknown, false),
+            (None, None, ProfileMatch::Unknown, false),
+        ];
+        for (process, desktop, expected, allowed) in cases {
+            let got = ProfileMatch::from_sids(process, desktop);
+            assert_eq!(got, expected);
+            assert_eq!(got.allows_user_settings(), allowed);
+        }
+    }
 }

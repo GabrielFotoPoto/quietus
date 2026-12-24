@@ -2,6 +2,7 @@
 //! decouplee de `egui` pour etre testee integralement sans interface graphique.
 
 use crate::model::{Action, Category, Hive, RegData, Risk, Tweak, TweakState};
+use crate::ports::ProfileMatch;
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use std::fmt::Display;
 
@@ -14,16 +15,18 @@ pub enum StateFilter {
     Disabled,
     Partial,
     NotApplicable,
+    ProfileBlocked,
     Unknown,
 }
 
 impl StateFilter {
-    pub const ALL: [StateFilter; 6] = [
+    pub const ALL: [StateFilter; 7] = [
         StateFilter::All,
         StateFilter::Enabled,
         StateFilter::Disabled,
         StateFilter::Partial,
         StateFilter::NotApplicable,
+        StateFilter::ProfileBlocked,
         StateFilter::Unknown,
     ];
 
@@ -34,6 +37,7 @@ impl StateFilter {
             StateFilter::Disabled => "Désactivé",
             StateFilter::Partial => "Partiel",
             StateFilter::NotApplicable => "Non applicable",
+            StateFilter::ProfileBlocked => "Bloqué (profil)",
             StateFilter::Unknown => "Inconnu",
         }
     }
@@ -45,6 +49,7 @@ impl StateFilter {
             StateFilter::Disabled => state == TweakState::Disabled,
             StateFilter::Partial => state == TweakState::Partial,
             StateFilter::NotApplicable => state == TweakState::NotApplicable,
+            StateFilter::ProfileBlocked => state == TweakState::ProfileBlocked,
             StateFilter::Unknown => state == TweakState::Unknown,
         }
     }
@@ -219,7 +224,7 @@ pub enum Profile {
 impl Profile {
     /// Indique si le reglage doit etre coche par ce profil.
     pub fn selects(self, tweak: &Tweak, state: TweakState) -> bool {
-        if matches!(state, TweakState::NotApplicable | TweakState::Disabled) {
+        if !state.is_selectable() || state == TweakState::Disabled {
             return false;
         }
         match self {
@@ -228,6 +233,26 @@ impl Profile {
             Profile::Aucun => false,
         }
     }
+}
+
+/// Avertissement du bandeau quand les reglages utilisateur sont bloques.
+pub fn profile_warning(profile: ProfileMatch) -> Option<&'static str> {
+    match profile {
+        ProfileMatch::Same => None,
+        ProfileMatch::Different => Some(
+            "Quietus s'exécute sous un autre compte que votre session (protection administrateur ou autre compte administrateur). Les réglages propres à votre compte sont bloqués pour ne pas modifier le mauvais profil. Les réglages de la machine restent disponibles.",
+        ),
+        ProfileMatch::Unknown => Some(
+            "Quietus n'a pas pu vérifier à quel compte appartient cette session. Par prudence, les réglages propres à votre compte sont bloqués.",
+        ),
+    }
+}
+
+/// Portee de l'historique quand `%LOCALAPPDATA%` n'est pas (ou peut-etre pas) celui de l'utilisateur.
+pub fn backups_scope_notice(profile: ProfileMatch) -> Option<&'static str> {
+    (!profile.allows_user_settings()).then_some(
+        "Seules les sauvegardes du compte utilisé par Quietus sont visibles. Celles créées sous un autre compte restent dans son profil.",
+    )
 }
 
 /// Nom court de ruche registre (`HKLM` / `HKCU`).
@@ -292,6 +317,28 @@ mod tests {
         assert!(!Profile::Prudent.selects(copilot, TweakState::NotApplicable));
         assert!(!Profile::Prudent.selects(diag, TweakState::Enabled));
         assert!(!Profile::Prudent.selects(edge, TweakState::Enabled));
+    }
+
+    #[test]
+    fn profiles_never_select_blocked_user_settings_and_prudent_excludes_recall() {
+        let cat = catalog::catalog();
+        let ads = cat.iter().find(|t| t.id == "advertising_id").unwrap();
+        let recall = cat.iter().find(|t| t.id == "recall_snapshots").unwrap();
+        assert!(!Profile::Prudent.selects(ads, TweakState::ProfileBlocked));
+        assert!(!Profile::Complet.selects(ads, TweakState::ProfileBlocked));
+        assert!(!Profile::Prudent.selects(recall, TweakState::Enabled));
+        assert!(Profile::Complet.selects(recall, TweakState::Enabled));
+        assert!(StateFilter::ProfileBlocked.matches(TweakState::ProfileBlocked));
+        assert!(!StateFilter::NotApplicable.matches(TweakState::ProfileBlocked));
+    }
+
+    #[test]
+    fn profile_warning_is_shown_only_when_user_settings_are_blocked() {
+        assert!(profile_warning(ProfileMatch::Same).is_none());
+        let different = profile_warning(ProfileMatch::Different).unwrap();
+        let unknown = profile_warning(ProfileMatch::Unknown).unwrap();
+        assert!(different.contains("autre compte"));
+        assert!(unknown.contains("pas pu vérifier"));
     }
 
     #[test]

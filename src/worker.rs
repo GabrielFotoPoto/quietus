@@ -7,7 +7,7 @@ use crate::engine::backup::{self, RestoreReport};
 use crate::engine::{detect, sessions};
 use crate::model::{BackupEntry, SessionList, Tweak, TweakState, WindowsInfo};
 use crate::platform;
-use crate::ports::Ports;
+use crate::ports::{Ports, ProfileMatch};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,6 +50,7 @@ pub enum Event {
         states: Vec<TweakState>,
         elevated: bool,
         windows_info: WindowsInfo,
+        profile: ProfileMatch,
     },
     Progress {
         current: usize,
@@ -59,11 +60,16 @@ pub enum Event {
     Applied {
         result: Result<ApplyReport, String>,
         states: Vec<TweakState>,
+        profile: ProfileMatch,
     },
-    SessionsLoaded(Result<SessionList, String>),
+    SessionsLoaded {
+        result: Result<SessionList, String>,
+        profile: ProfileMatch,
+    },
     Restored {
         report: RestoreReport,
         states: Vec<TweakState>,
+        profile: ProfileMatch,
     },
     BackupDeleted {
         path: PathBuf,
@@ -177,6 +183,17 @@ fn worker_loop(
     }
 }
 
+/// Lit les etats et le profil utilise pour les etablir, afin que l'interface
+/// n'affiche jamais un bandeau qui contredit les etats.
+fn read_states(
+    ports: &Ports,
+    catalog: &[Tweak],
+    build: Option<u32>,
+) -> (Vec<TweakState>, ProfileMatch) {
+    let profile = ports.identity.profile_match();
+    (detect::detect_all(ports, catalog, build, profile), profile)
+}
+
 fn run_job(
     ports: &Ports,
     catalog: &[Tweak],
@@ -189,7 +206,7 @@ fn run_job(
     match job {
         Job::Refresh => {
             let windows_info = detect::detect_windows_info(ports.reg.as_ref());
-            let states = detect::detect_all(ports, catalog, windows_info.build_number);
+            let (states, profile) = read_states(ports, catalog, windows_info.build_number);
             let elevated = platform::is_elevated();
             emit(
                 ev_tx,
@@ -198,6 +215,7 @@ fn run_job(
                     states,
                     elevated,
                     windows_info,
+                    profile,
                 },
             );
         }
@@ -235,13 +253,22 @@ fn run_job(
                 }
                 Err(err) => Err(err),
             };
-            let states = detect::detect_all(ports, catalog, windows_info.build_number);
-            emit(ev_tx, repaint, Event::Applied { result, states });
+            let (states, profile) = read_states(ports, catalog, windows_info.build_number);
+            emit(
+                ev_tx,
+                repaint,
+                Event::Applied {
+                    result,
+                    states,
+                    profile,
+                },
+            );
         }
         Job::LoadSessions => {
-            let res = resolve_backup_dir(backup_dir)
+            let result = resolve_backup_dir(backup_dir)
                 .and_then(|dir| sessions::list_sessions_from(&dir).map_err(|e| e.to_string()));
-            emit(ev_tx, repaint, Event::SessionsLoaded(res));
+            let profile = ports.identity.profile_match();
+            emit(ev_tx, repaint, Event::SessionsLoaded { result, profile });
         }
         Job::Restore { entry } => {
             let windows_info = detect::detect_windows_info(ports.reg.as_ref());
@@ -262,8 +289,16 @@ fn run_job(
                     );
                 },
             );
-            let states = detect::detect_all(ports, catalog, windows_info.build_number);
-            emit(ev_tx, repaint, Event::Restored { report, states });
+            let (states, profile) = read_states(ports, catalog, windows_info.build_number);
+            emit(
+                ev_tx,
+                repaint,
+                Event::Restored {
+                    report,
+                    states,
+                    profile,
+                },
+            );
         }
         Job::DeleteBackup { path } => {
             let result = resolve_backup_dir(backup_dir)
@@ -361,14 +396,14 @@ mod tests {
             }
         ));
         match e3 {
-            Event::Applied { result, states } => {
+            Event::Applied { result, states, .. } => {
                 let report = result.expect("apply ok");
                 assert_eq!(
                     report.applied_ids,
                     vec!["allow_telemetry", "advertising_id"]
                 );
                 assert!(!report.cancelled);
-                assert_eq!(states.len(), 22);
+                assert_eq!(states.len(), 24);
             }
             other => panic!("evenement inattendu : {other:?}"),
         }
@@ -426,7 +461,7 @@ mod tests {
                 windows_info,
                 ..
             } => {
-                assert_eq!(states.len(), 22);
+                assert_eq!(states.len(), 24);
                 assert_eq!(windows_info.build_number, Some(26100));
                 assert_eq!(states[copilot_idx], TweakState::NotApplicable);
                 assert_eq!(states[recall_idx], TweakState::Enabled);
@@ -434,6 +469,72 @@ mod tests {
             other => panic!("evenement inattendu : {other:?}"),
         }
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn security_worker_reports_the_profile_used_for_states_in_every_event() {
+        let dir = temp_dir("profil");
+        let fake = FakePorts::new();
+        let repaint = Arc::new(CountingRepaint {
+            count: AtomicUsize::new(0),
+            cancel_on_first: None,
+        });
+        let cat = catalog::catalog();
+        let ads = cat.iter().position(|t| t.id == "advertising_id").unwrap();
+        let worker = WorkerHandle::spawn(fake.ports(), cat, Some(dir.clone()), repaint);
+        let session = crate::model::Session {
+            version: 2,
+            status: Default::default(),
+            created: "2026-12-22 10:00:00".into(),
+            tweaks: Vec::new(),
+        };
+
+        for expected in [
+            ProfileMatch::Same,
+            ProfileMatch::Different,
+            ProfileMatch::Unknown,
+        ] {
+            fake.identity.set(expected);
+            let jobs = [
+                Job::Refresh,
+                Job::Apply {
+                    tweak_ids: Vec::new(),
+                    create_restore_point: false,
+                },
+                Job::LoadSessions,
+                Job::Restore {
+                    entry: BackupEntry {
+                        path: dir.join("backup-zz-test.json"),
+                        filename: "backup-zz-test.json".into(),
+                        session: session.clone(),
+                    },
+                },
+            ];
+            for job in jobs {
+                assert!(worker.send(job));
+                let (states, profile) = match worker.rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(Event::Refreshed {
+                        states, profile, ..
+                    })
+                    | Ok(Event::Applied {
+                        states, profile, ..
+                    })
+                    | Ok(Event::Restored {
+                        states, profile, ..
+                    }) => (Some(states), profile),
+                    Ok(Event::SessionsLoaded { profile, .. }) => (None, profile),
+                    other => panic!("evenement inattendu : {other:?}"),
+                };
+                assert_eq!(profile, expected);
+                if let Some(states) = states {
+                    assert_eq!(
+                        states[ads] == TweakState::ProfileBlocked,
+                        !expected.allows_user_settings()
+                    );
+                }
+            }
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -553,7 +654,7 @@ mod tests {
             .rx
             .recv_timeout(Duration::from_secs(5))
             .expect("sessions apres panic");
-        assert!(matches!(ev2, Event::SessionsLoaded(Ok(_))));
+        assert!(matches!(ev2, Event::SessionsLoaded { result: Ok(_), .. }));
 
         let _ = fs::remove_dir_all(&dir);
     }

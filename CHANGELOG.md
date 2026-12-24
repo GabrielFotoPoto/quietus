@@ -4,6 +4,15 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 
 ## [Unreleased]
 
+### Fiabilite sur Windows 11 24H2 a 26H2
+- **Profil utilisateur verifie avant tout reglage `HKCU`** : quand Quietus s'execute sous un autre compte que le bureau ouvert (protection administrateur de Windows 11, elevation avec un autre compte) ou que la verification echoue, les reglages propres a l'utilisateur sont marques `bloque (profil)` et refuses a l'application comme a la restauration. Les reglages machine restent disponibles. Les comptes sont compares en memoire : aucun identifiant n'est affiche, enregistre ni transmis.
+- **Recall** : avertissement avant application, car la strategie `DisableAIDataAnalysis` fait supprimer par Windows les captures deja enregistrees. Le reglage passe de `Sur` a `Modere` et sort du Profil Prudent ; la mention `100 % reversible` est retiree.
+- **Nouveau reglage `Tache MareBackup`** : cette tache contient la meme commande de telemetrie que `Microsoft Compatibility Appraiser`, ainsi qu'un inventaire des logiciels.
+- **Nouveau reglage `Notifications de demande d'avis (toute la machine)`** : strategie documentee `DoNotShowFeedbackNotifications`, valable pour tous les comptes du PC. Le catalogue passe a 24 reglages.
+- **Textes** : Copilot 23H2 et historique d'activite (vue Timeline retiree par Microsoft) actualises ; README complete sur Smart App Control et la 26H2.
+- **Sauvegardes** : celles de la 0.6.0 restent valables, mais l'historique est propre au compte qui execute Quietus. Si ce compte change (protection administrateur activee ou desactivee), les sauvegardes de l'autre compte ne sont pas visibles ; l'interface l'indique.
+- **Non verifie** : comportement reel sous protection administrateur et sur Windows 11 26H2.
+
 ### Securite
 - **`serde_json` 1.0.154 -> 1.0.157** : corrige les avis RUSTSEC-2026-0649, RUSTSEC-2026-0650 et RUSTSEC-2026-0659 (bibliotheque utilisee pour lire et ecrire les sauvegardes). Aucun changement de format ni de comportement.
 

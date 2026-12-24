@@ -3,8 +3,8 @@
 
 use crate::model::{Hive, RegData};
 use crate::ports::{
-    Ports, RegistryStore, RestorePointProvider, RpOutcome, ServiceController, ServiceStatus,
-    StartType, TaskScheduler, TaskStatus,
+    Ports, ProfileMatch, RegistryStore, RestorePointProvider, RpOutcome, ServiceController,
+    ServiceStatus, SessionIdentity, StartType, TaskScheduler, TaskStatus,
 };
 use anyhow::{bail, Result};
 use std::collections::{HashMap, HashSet};
@@ -307,12 +307,38 @@ impl RestorePointProvider for FakeRp {
     }
 }
 
-/// Bundle pratique regroupant les 4 mocks memoire pour les tests.
+/// Identite de session simulee (profil identique par defaut).
+pub struct FakeIdentity {
+    profile: Mutex<ProfileMatch>,
+}
+
+impl Default for FakeIdentity {
+    fn default() -> Self {
+        Self {
+            profile: Mutex::new(ProfileMatch::Same),
+        }
+    }
+}
+
+impl FakeIdentity {
+    pub fn set(&self, profile: ProfileMatch) {
+        *self.profile.lock().expect("lock identity") = profile;
+    }
+}
+
+impl SessionIdentity for FakeIdentity {
+    fn profile_match(&self) -> ProfileMatch {
+        *self.profile.lock().expect("lock identity")
+    }
+}
+
+/// Bundle pratique regroupant les 5 mocks memoire pour les tests.
 pub struct FakePorts {
     pub reg: Arc<FakeRegistry>,
     pub svc: Arc<FakeServices>,
     pub tasks: Arc<FakeTasks>,
     pub rp: Arc<FakeRp>,
+    pub identity: Arc<FakeIdentity>,
 }
 
 impl FakePorts {
@@ -322,6 +348,7 @@ impl FakePorts {
             svc: Arc::new(FakeServices::default()),
             tasks: Arc::new(FakeTasks::default()),
             rp: Arc::new(FakeRp::default()),
+            identity: Arc::new(FakeIdentity::default()),
         }
     }
 
@@ -331,6 +358,7 @@ impl FakePorts {
             svc: self.svc.clone(),
             tasks: self.tasks.clone(),
             rp: self.rp.clone(),
+            identity: self.identity.clone(),
         }
     }
 

@@ -3,8 +3,8 @@
 
 use crate::model::{Hive, RegData};
 use crate::ports::{
-    Ports, RegistryStore, RestorePointProvider, RpOutcome, ServiceController, ServiceStatus,
-    StartType, TaskScheduler, TaskStatus,
+    Ports, ProfileMatch, RegistryStore, RestorePointProvider, RpOutcome, ServiceController,
+    ServiceStatus, SessionIdentity, StartType, TaskScheduler, TaskStatus,
 };
 use anyhow::{bail, Result};
 use std::collections::HashMap;
@@ -14,6 +14,7 @@ struct StubRegistry;
 struct StubServices;
 struct StubTasks;
 struct StubRp;
+struct StubIdentity;
 
 impl RegistryStore for StubRegistry {
     fn read(&self, _hive: Hive, _subkey: &str, _name: &str) -> Result<Option<RegData>> {
@@ -67,11 +68,18 @@ impl RestorePointProvider for StubRp {
     }
 }
 
+impl SessionIdentity for StubIdentity {
+    fn profile_match(&self) -> ProfileMatch {
+        ProfileMatch::Unknown
+    }
+}
+
 pub fn stub_ports() -> Ports {
     Ports {
         reg: Arc::new(StubRegistry),
         svc: Arc::new(StubServices),
         tasks: Arc::new(StubTasks),
         rp: Arc::new(StubRp),
+        identity: Arc::new(StubIdentity),
     }
 }

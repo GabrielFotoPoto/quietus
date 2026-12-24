@@ -249,8 +249,17 @@ pub enum TweakState {
     Partial,
     /// Reglage non applicable a la build Windows detectee.
     NotApplicable,
+    /// Reglage propre a l'utilisateur, bloque car le profil est different ou non verifie.
+    ProfileBlocked,
     /// Impossible de lire l'etat (ou chargement en cours).
     Unknown,
+}
+
+impl TweakState {
+    /// Indique si le reglage peut etre coche et applique.
+    pub fn is_selectable(self) -> bool {
+        !matches!(self, TweakState::NotApplicable | TweakState::ProfileBlocked)
+    }
 }
 
 /// Definition complete d'un reglage.
@@ -279,6 +288,14 @@ impl Tweak {
         match (self.applies_to, build) {
             (Some(range), Some(b)) => range.contains(b),
             _ => true,
+        }
+    }
+
+    /// Indique si le reglage touche au moins une valeur du profil utilisateur (`HKCU`).
+    pub fn is_user_scoped(&self) -> bool {
+        match &self.action {
+            Action::Registry(ops) => ops.iter().any(|op| op.hive == Hive::Hkcu),
+            Action::ScheduledTasks(_) | Action::Services(_) => false,
         }
     }
 }
@@ -353,6 +370,21 @@ impl OpBackup {
 pub struct TweakBackup {
     pub tweak_id: String,
     pub ops: Vec<OpBackup>,
+}
+
+impl TweakBackup {
+    /// Indique si la sauvegarde contient au moins une valeur du profil utilisateur (`HKCU`).
+    pub fn is_user_scoped(&self) -> bool {
+        self.ops.iter().any(|op| {
+            matches!(
+                op,
+                OpBackup::Registry {
+                    hive: Hive::Hkcu,
+                    ..
+                }
+            )
+        })
+    }
 }
 
 /// Session de sauvegarde JSON (v1 retrocompatible via `default_v1` et `SessionStatus::default`).

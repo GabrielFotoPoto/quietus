@@ -45,6 +45,8 @@ pub struct FailedTweak {
 pub struct ApplyReport {
     pub applied_ids: Vec<String>,
     pub skipped_not_applicable: Vec<String>,
+    /// Reglages utilisateur refuses car le profil est different ou non verifie.
+    pub skipped_profile_blocked: Vec<String>,
     pub max_effect: Effect,
     pub backup_path: Option<PathBuf>,
     pub restore_point: Option<RpOutcome>,
@@ -133,7 +135,8 @@ fn apply_single_tweak(
 }
 
 /// Applique la selection de reglages via `Ports` en garantissant :
-/// filtrage strict des reglages non applicables a la build Windows detectee,
+/// filtrage strict des reglages non applicables a la build Windows detectee
+/// et des reglages utilisateur quand le profil n'est pas celui du bureau ouvert,
 /// capture prealable, ecriture atomique de session avant toute ecriture systeme,
 /// annulation cooperative entre deux reglages et rollback LIFO du reglage en echec.
 pub fn apply_selection(
@@ -146,19 +149,25 @@ pub fn apply_selection(
         return Ok(ApplyReport::default());
     }
 
-    // 0. Securite : ne jamais ecrire un reglage non applicable a la build detectee.
+    // 0. Securite : ne jamais ecrire un reglage non applicable a la build detectee,
+    //    ni un reglage utilisateur dans un autre profil que celui du bureau ouvert.
+    let user_settings_allowed = ports.identity.profile_match().allows_user_settings();
     let mut applicable = Vec::with_capacity(req.tweaks.len());
     let mut skipped_not_applicable = Vec::new();
+    let mut skipped_profile_blocked = Vec::new();
     for &tweak in req.tweaks {
-        if tweak.is_applicable(req.build_number) {
-            applicable.push(tweak);
-        } else {
+        if !tweak.is_applicable(req.build_number) {
             skipped_not_applicable.push(tweak.id.to_string());
+        } else if tweak.is_user_scoped() && !user_settings_allowed {
+            skipped_profile_blocked.push(tweak.id.to_string());
+        } else {
+            applicable.push(tweak);
         }
     }
     if applicable.is_empty() {
         return Ok(ApplyReport {
             skipped_not_applicable,
+            skipped_profile_blocked,
             ..ApplyReport::default()
         });
     }
@@ -263,6 +272,7 @@ pub fn apply_selection(
     Ok(ApplyReport {
         applied_ids,
         skipped_not_applicable,
+        skipped_profile_blocked,
         max_effect,
         backup_path: final_path,
         restore_point: rp_outcome,
@@ -278,7 +288,7 @@ mod tests {
     use super::*;
     use crate::model::{Hive, RegData};
     use crate::platform::fake::FakePorts;
-    use crate::ports::{ServiceStatus, StartType, TaskStatus};
+    use crate::ports::{ProfileMatch, ServiceStatus, StartType, TaskStatus};
     use std::fs;
     use std::sync::atomic::AtomicU64;
 
@@ -320,6 +330,82 @@ mod tests {
         let list = sessions::list_sessions_from(&dir).unwrap();
         assert!(list.entries.is_empty());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn security_other_profile_blocks_user_settings_and_applies_machine_settings() {
+        let cat = catalog::catalog();
+        let machine = cat.iter().find(|t| t.id == "allow_telemetry").unwrap();
+        let user = cat.iter().find(|t| t.id == "advertising_id").unwrap();
+        let policy = cat.iter().find(|t| t.id == "feedback_policy").unwrap();
+        // Reglage mixte HKCU + HKLM : bloque en entier, jamais applique a moitie.
+        let (Action::Registry(user_ops), Action::Registry(machine_ops)) =
+            (&user.action, &policy.action)
+        else {
+            panic!("actions registre attendues");
+        };
+        let mixed = Tweak {
+            id: "zz_test_mixte",
+            action: Action::Registry([machine_ops.clone(), user_ops.clone()].concat()),
+            ..user.clone()
+        };
+        for profile in [ProfileMatch::Different, ProfileMatch::Unknown] {
+            let dir = temp_dir("profil");
+            let fake = FakePorts::new();
+            fake.identity.set(profile);
+            let req = ApplyRequest {
+                tweaks: &[user, machine, &mixed, policy],
+                catalog: &cat,
+                backup_dir: &dir,
+                create_restore_point: false,
+                build_number: Some(26300),
+            };
+            let cancel = AtomicBool::new(false);
+            let report = apply_selection(&fake.ports(), &req, &cancel, &mut |_, _, _| {}).unwrap();
+
+            assert_eq!(
+                report.applied_ids,
+                vec!["allow_telemetry", "feedback_policy"]
+            );
+            assert_eq!(
+                report.skipped_profile_blocked,
+                vec!["advertising_id", "zz_test_mixte"]
+            );
+            assert_eq!(fake.reg.writes().len(), 2);
+            let list = sessions::list_sessions_from(&dir).unwrap();
+            assert!(list.entries[0]
+                .session
+                .tweaks
+                .iter()
+                .all(|t| !t.is_user_scoped()));
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn security_other_profile_with_only_user_settings_writes_nothing() {
+        let dir = temp_dir("profil_seul");
+        let cat = catalog::catalog();
+        let user = cat.iter().find(|t| t.id == "advertising_id").unwrap();
+        let fake = FakePorts::new();
+        fake.identity.set(ProfileMatch::Different);
+        let req = ApplyRequest {
+            tweaks: &[user],
+            catalog: &cat,
+            backup_dir: &dir,
+            create_restore_point: true,
+            build_number: Some(26200),
+        };
+        let cancel = AtomicBool::new(false);
+        let report = apply_selection(&fake.ports(), &req, &cancel, &mut |_, _, _| {}).unwrap();
+
+        assert_eq!(report.skipped_profile_blocked, vec!["advertising_id"]);
+        assert!(fake.all_writes().is_empty());
+        assert!(sessions::list_sessions_from(&dir)
+            .unwrap()
+            .entries
+            .is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

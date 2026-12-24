@@ -6,9 +6,10 @@ use crate::engine::apply::ApplyReport;
 use crate::engine::backup::RestoreReport;
 use crate::model::{BackupEntry, Category, Effect, Risk, Tweak, TweakState, WindowsInfo};
 use crate::platform;
-use crate::ports::RpOutcome;
+use crate::ports::{Ports, ProfileMatch, RpOutcome};
 use crate::ui_filters::{
-    date_lisible, technical_preview_lines, FilterCriteria, Profile, RiskFilter, StateFilter,
+    backups_scope_notice, date_lisible, profile_warning, technical_preview_lines, FilterCriteria,
+    Profile, RiskFilter, StateFilter,
 };
 use crate::worker::{Event, Job, WorkerHandle};
 use eframe::egui;
@@ -80,6 +81,7 @@ pub struct QuietusApp {
     status: String,
     elevated: bool,
     windows_info: WindowsInfo,
+    profile: ProfileMatch,
     show_os_banner: bool,
     filters: FilterCriteria,
     busy: Option<BusyState>,
@@ -95,6 +97,10 @@ pub struct QuietusApp {
 impl QuietusApp {
     /// Ouvre immediatement l'interface sans bloquer et lance `Job::Refresh` en arriere-plan.
     pub fn new(ctx: egui::Context) -> Self {
+        Self::with_ports(ctx, platform::native_ports())
+    }
+
+    fn with_ports(ctx: egui::Context, ports: Ports) -> Self {
         let items = catalog::catalog();
         let rows = items
             .iter()
@@ -105,7 +111,7 @@ impl QuietusApp {
                 selected: false,
             })
             .collect();
-        let worker = WorkerHandle::spawn(platform::native_ports(), items, None, Arc::new(ctx));
+        let worker = WorkerHandle::spawn(ports, items, None, Arc::new(ctx));
         let _ = worker.send(Job::Refresh);
 
         Self {
@@ -115,6 +121,7 @@ impl QuietusApp {
             status: "Chargement des états en cours...".into(),
             elevated: true,
             windows_info: WindowsInfo::default(),
+            profile: ProfileMatch::Same,
             show_os_banner: true,
             filters: FilterCriteria::default(),
             busy: Some(BusyState::new(BusyKind::Refresh)),
@@ -153,7 +160,7 @@ impl QuietusApp {
     fn set_visible_category(&mut self, cat: Category, selected: bool) {
         for row in &mut self.rows {
             if row.tweak.category == cat
-                && row.state != TweakState::NotApplicable
+                && row.state.is_selectable()
                 && self.filters.matches(&row.tweak, row.state)
             {
                 row.selected = selected;
@@ -185,7 +192,7 @@ impl QuietusApp {
     fn apply_states(&mut self, states: Vec<TweakState>) {
         for (row, state) in self.rows.iter_mut().zip(states) {
             row.state = state;
-            if state == TweakState::NotApplicable {
+            if !state.is_selectable() {
                 row.selected = false;
             }
         }
@@ -197,10 +204,12 @@ impl QuietusApp {
                 states,
                 elevated,
                 windows_info,
+                profile,
             } => {
                 self.apply_states(states);
                 self.elevated = elevated;
                 self.windows_info = windows_info;
+                self.profile = profile;
                 self.busy = None;
                 self.status = "États actualisés.".into();
             }
@@ -213,8 +222,13 @@ impl QuietusApp {
                     busy.progress = Some((current, total, label));
                 }
             }
-            Event::Applied { result, states } => {
+            Event::Applied {
+                result,
+                states,
+                profile,
+            } => {
                 self.apply_states(states);
+                self.profile = profile;
                 self.busy = None;
                 match result {
                     Ok(report) => {
@@ -230,10 +244,11 @@ impl QuietusApp {
                     }
                 }
             }
-            Event::SessionsLoaded(res) => {
+            Event::SessionsLoaded { result, profile } => {
                 self.busy = None;
+                self.profile = profile;
                 self.confirm_delete_backup = None;
-                match res {
+                match result {
                     Ok(list) => {
                         self.backup_warnings = list.warnings;
                         if list.entries.is_empty() {
@@ -245,6 +260,9 @@ impl QuietusApp {
                                     self.backup_warnings.len(),
                                     self.backup_warnings.join(" | ")
                                 );
+                            }
+                            if let Some(notice) = backups_scope_notice(profile) {
+                                self.status = format!("{} {notice}", self.status);
                             }
                         } else {
                             self.backups_list = list.entries;
@@ -263,8 +281,13 @@ impl QuietusApp {
                     Err(err) => self.status = format!("Lecture des sauvegardes impossible : {err}"),
                 }
             }
-            Event::Restored { report, states } => {
+            Event::Restored {
+                report,
+                states,
+                profile,
+            } => {
                 self.apply_states(states);
+                self.profile = profile;
                 self.busy = None;
                 self.status = format_restore_report(&report);
             }
@@ -305,7 +328,7 @@ impl QuietusApp {
         let tweak_ids: Vec<String> = self
             .rows
             .iter()
-            .filter(|r| r.selected && r.state != TweakState::NotApplicable)
+            .filter(|r| r.selected && r.state.is_selectable())
             .map(|r| r.tweak.id.to_string())
             .collect();
         if tweak_ids.is_empty() {
@@ -335,6 +358,10 @@ impl QuietusApp {
                     RED,
                     "Droits administrateur manquants : les réglages machine échoueront. Relancez en administrateur.",
                 );
+            }
+
+            if let Some(warning) = profile_warning(self.profile) {
+                ui.colored_label(ORANGE, warning);
             }
 
             if self.show_os_banner {
@@ -594,13 +621,13 @@ impl QuietusApp {
                         .id_salt(cat.label())
                         .default_open(true)
                         .show(ui, |ui| {
-                            let has_applicable = cat_indices
+                            let has_selectable = cat_indices
                                 .iter()
-                                .any(|&i| self.rows[i].state != TweakState::NotApplicable);
+                                .any(|&i| self.rows[i].state.is_selectable());
                             ui.horizontal(|ui| {
                                 if ui
                                     .add_enabled(
-                                        idle && has_applicable,
+                                        idle && has_selectable,
                                         egui::Button::new("Tout cocher").small(),
                                     )
                                     .clicked()
@@ -609,7 +636,7 @@ impl QuietusApp {
                                 }
                                 if ui
                                     .add_enabled(
-                                        idle && has_applicable,
+                                        idle && has_selectable,
                                         egui::Button::new("Tout décocher").small(),
                                     )
                                     .clicked()
@@ -618,17 +645,17 @@ impl QuietusApp {
                                 }
                             });
                             for i in cat_indices {
-                                let is_na = self.rows[i].state == TweakState::NotApplicable;
+                                let selectable = self.rows[i].state.is_selectable();
                                 ui.horizontal(|ui| {
                                     ui.add_enabled(
-                                        idle && !is_na,
+                                        idle && selectable,
                                         egui::Checkbox::new(&mut self.rows[i].selected, ""),
                                     );
                                     state_badge(ui, self.rows[i].state);
-                                    let name_text = if is_na {
-                                        egui::RichText::new(self.rows[i].tweak.name).color(MUTED)
-                                    } else {
+                                    let name_text = if selectable {
                                         egui::RichText::new(self.rows[i].tweak.name)
+                                    } else {
+                                        egui::RichText::new(self.rows[i].tweak.name).color(MUTED)
                                     };
                                     if ui.selectable_label(self.focused == i, name_text).clicked() {
                                         self.focused = i;
@@ -650,16 +677,22 @@ impl QuietusApp {
         let selected: Vec<&'static str> = self
             .rows
             .iter()
-            .filter(|r| r.selected && r.state != TweakState::NotApplicable)
+            .filter(|r| r.selected && r.state.is_selectable())
             .map(|r| r.tweak.name)
             .collect();
         let max_effect = self
             .rows
             .iter()
-            .filter(|r| r.selected && r.state != TweakState::NotApplicable)
+            .filter(|r| r.selected && r.state.is_selectable())
             .map(|r| r.tweak.effect)
             .max()
             .unwrap_or(Effect::Immediat);
+        let data_loss_warnings: Vec<&'static str> = self
+            .rows
+            .iter()
+            .filter(|r| r.selected && r.state.is_selectable())
+            .filter_map(|r| catalog::data_loss_warning(r.tweak.id))
+            .collect();
         let mut do_apply = false;
 
         egui::Window::new("Confirmer l'application")
@@ -680,6 +713,10 @@ impl QuietusApp {
                             ui.label(format!("- {n}"));
                         }
                     });
+                for warning in &data_loss_warnings {
+                    ui.add_space(4.0);
+                    ui.colored_label(RED, *warning);
+                }
                 match max_effect {
                     Effect::Redemarrage => {
                         ui.add_space(4.0);
@@ -741,6 +778,10 @@ impl QuietusApp {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
+                if let Some(notice) = backups_scope_notice(self.profile) {
+                    ui.colored_label(ORANGE, notice);
+                    ui.add_space(4.0);
+                }
                 ui.label("Choisissez la session à restaurer :");
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
@@ -930,6 +971,12 @@ fn format_apply_report(report: &ApplyReport) -> String {
             report.skipped_not_applicable.len()
         ));
     }
+    if !report.skipped_profile_blocked.is_empty() {
+        parts.push(format!(
+            "{} réglage(s) ignoré(s) : propres à votre compte, profil différent ou non vérifié.",
+            report.skipped_profile_blocked.len()
+        ));
+    }
     if let Some(path) = &report.backup_path {
         parts.push(format!("Sauvegarde : {}.", path.display()));
     }
@@ -950,7 +997,7 @@ fn format_apply_report(report: &ApplyReport) -> String {
 
 fn format_restore_report(report: &RestoreReport) -> String {
     let date = date_lisible(&report.session_created);
-    if report.cancelled {
+    let mut text = if report.cancelled {
         format!(
             "Restauration ({date}) annulée : {} réglage(s) remis à leur état antérieur.",
             report.restored_count
@@ -966,7 +1013,14 @@ fn format_restore_report(report: &RestoreReport) -> String {
             report.restored_count,
             report.errors.join(", ")
         )
+    };
+    if !report.skipped_profile_blocked.is_empty() {
+        text.push_str(&format!(
+            " {} réglage(s) non restauré(s) : profil différent ou non vérifié. La sauvegarde est conservée.",
+            report.skipped_profile_blocked.len()
+        ));
     }
+    text
 }
 
 fn state_badge(ui: &mut egui::Ui, s: TweakState) {
@@ -975,6 +1029,7 @@ fn state_badge(ui: &mut egui::Ui, s: TweakState) {
         TweakState::Enabled => ("actif", ORANGE),
         TweakState::Partial => ("partiel", AMBER),
         TweakState::NotApplicable => ("non applicable", MUTED),
+        TweakState::ProfileBlocked => ("bloqué (profil)", MUTED),
         TweakState::Unknown => ("inconnu", Color32::GRAY),
     };
     ui.label(egui::RichText::new(txt).color(col).monospace());
@@ -1028,12 +1083,14 @@ impl eframe::App for QuietusApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::fake::FakePorts;
 
     #[test]
     fn format_restore_report_displays_readable_french_dates() {
         let ok = RestoreReport {
             session_created: "2026-10-01 10:00:00".to_string(),
             restored_count: 3,
+            skipped_profile_blocked: Vec::new(),
             errors: Vec::new(),
             cancelled: false,
         };
@@ -1045,6 +1102,7 @@ mod tests {
         let cancelled = RestoreReport {
             session_created: "2026-10-13T21:39:39.980702400+02:00".to_string(),
             restored_count: 1,
+            skipped_profile_blocked: Vec::new(),
             errors: Vec::new(),
             cancelled: true,
         };
@@ -1056,6 +1114,7 @@ mod tests {
         let invalid = RestoreReport {
             session_created: "date brute".to_string(),
             restored_count: 1,
+            skipped_profile_blocked: Vec::new(),
             errors: vec!["diagtrack_service (erreur)".to_string()],
             cancelled: false,
         };
@@ -1063,5 +1122,125 @@ mod tests {
             format_restore_report(&invalid),
             "Restauration partielle (date brute, 1 ok) ; erreurs : diagtrack_service (erreur)"
         );
+    }
+
+    fn collect_text(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(text) => {
+                out.push_str(text.galley.text());
+                out.push('\n');
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_text(s, out)),
+            _ => {}
+        }
+    }
+
+    /// Dessine l'interface en memoire et retourne le texte reellement affiche.
+    fn rendered_text(
+        app: &mut QuietusApp,
+        mut draw: impl FnMut(&mut QuietusApp, &egui::Context),
+    ) -> String {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1040.0, 680.0),
+            )),
+            ..Default::default()
+        };
+        let mut text = String::new();
+        // La premiere image d'une fenetre egui ne sert qu'a calculer sa taille.
+        for _ in 0..3 {
+            let output = ctx.run(input.clone(), |ctx| draw(app, ctx));
+            text.clear();
+            for clipped in &output.shapes {
+                collect_text(&clipped.shape, &mut text);
+            }
+        }
+        text
+    }
+
+    fn test_app() -> QuietusApp {
+        QuietusApp::with_ports(egui::Context::default(), FakePorts::new().ports())
+    }
+
+    #[test]
+    fn confirm_window_shows_recall_data_loss_only_when_recall_is_selected() {
+        let warning = catalog::data_loss_warning("recall_snapshots").unwrap();
+        let mut app = test_app();
+        app.confirm_open = true;
+        for row in &mut app.rows {
+            row.state = TweakState::Enabled;
+            row.selected = row.tweak.id == "widgets";
+        }
+        let text = rendered_text(&mut app, |a, ctx| a.confirm_window(ctx));
+        assert!(text.contains("Confirmer"));
+        assert!(!text.contains(warning));
+
+        for row in &mut app.rows {
+            row.selected |= row.tweak.id == "recall_snapshots";
+        }
+        let text = rendered_text(&mut app, |a, ctx| a.confirm_window(ctx));
+        assert!(text.contains(warning), "avertissement absent : {text}");
+    }
+
+    #[test]
+    fn top_banner_and_restore_window_follow_the_profile() {
+        for profile in [
+            ProfileMatch::Same,
+            ProfileMatch::Different,
+            ProfileMatch::Unknown,
+        ] {
+            let mut app = test_app();
+            app.handle_event(Event::Restored {
+                report: RestoreReport::default(),
+                states: Vec::new(),
+                profile,
+            });
+            app.restore_open = true;
+            let banner = rendered_text(&mut app, |a, ctx| a.render_top_panel(ctx, true, 0));
+            let restore = rendered_text(&mut app, |a, ctx| a.restore_window(ctx));
+            assert!(restore.contains("Choisissez la session"));
+            match profile_warning(profile) {
+                Some(warning) => {
+                    assert!(banner.contains(warning));
+                    assert!(restore.contains(backups_scope_notice(profile).unwrap()));
+                }
+                None => {
+                    assert!(!banner.contains("sont bloqués"));
+                    assert!(!restore.contains("Seules les sauvegardes"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_backup_list_explains_the_account_scope() {
+        for (profile, explained) in [(ProfileMatch::Same, false), (ProfileMatch::Different, true)] {
+            let mut app = test_app();
+            app.handle_event(Event::SessionsLoaded {
+                result: Ok(Default::default()),
+                profile,
+            });
+            assert!(app.status.contains("Aucune sauvegarde à restaurer."));
+            assert_eq!(app.status.contains("Seules les sauvegardes"), explained);
+        }
+    }
+
+    #[test]
+    fn reports_mention_settings_skipped_for_another_profile() {
+        let skipped = vec!["advertising_id".to_string(), "inking_typing".to_string()];
+        let applied = format_apply_report(&ApplyReport {
+            skipped_profile_blocked: skipped.clone(),
+            ..ApplyReport::default()
+        });
+        assert!(applied.contains("2 réglage(s) ignoré(s) : propres à votre compte"));
+
+        let restored = format_restore_report(&RestoreReport {
+            skipped_profile_blocked: skipped,
+            ..RestoreReport::default()
+        });
+        assert!(restored.contains("2 réglage(s) non restauré(s)"));
+        assert!(restored.contains("La sauvegarde est conservée."));
     }
 }

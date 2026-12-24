@@ -1,4 +1,4 @@
-//! Catalogue des 22 reglages de confidentialite Windows 11 et listes blanches
+//! Catalogue des 24 reglages de confidentialite Windows 11 et listes blanches
 //! derivees (registre, taches planifiees, services) pour la validation stricte.
 
 use crate::model::{
@@ -49,7 +49,7 @@ fn service(name: &'static str) -> Action {
     }])
 }
 
-/// Construit le catalogue complet des 22 reglages Windows 11.
+/// Construit le catalogue complet des 24 reglages Windows 11.
 pub fn catalog() -> Vec<Tweak> {
     use Category::*;
     use Effect::*;
@@ -134,13 +134,28 @@ pub fn catalog() -> Vec<Tweak> {
                 r"\Microsoft\Windows\Application Experience\StartupAppTask",
             ]),
         },
+        // Reglage distinct de `appraiser_tasks` : une sauvegarde 0.6.0 doit suffire a tout retablir.
+        Tweak {
+            id: "marebackup_task",
+            name: "Tâche MareBackup (inventaire et compatibilité)",
+            category: TelemetrieCoeur,
+            risk: Modere,
+            description: "Tâche qui lance un inventaire des logiciels et la même analyse de compatibilité que les tâches d'évaluation.",
+            impact: "Stoppe un inventaire des logiciels et une analyse de compatibilité. Cette tâche prépare aussi la sauvegarde de la liste de vos applications.",
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
+            action: Action::ScheduledTasks(vec![
+                r"\Microsoft\Windows\Application Experience\MareBackup",
+            ]),
+        },
         Tweak {
             id: "copilot_policy",
             name: "Windows Copilot (barre latérale)",
             category: IaEtAssistants,
             risk: Sur,
             description: "Désactive par stratégie la barre latérale Windows Copilot intégrée à Windows 11 23H2.",
-            impact: "Masque et désactive la barre latérale Copilot sur Windows 11 23H2. En 24H2/25H2 Copilot est une application distincte (réglage Non applicable).",
+            impact: "Concerne uniquement Windows 11 23H2, qui ne reçoit plus de mises à jour. Sur les versions suivantes, Copilot est une application distincte, à désinstaller depuis les Paramètres.",
             mco_note: None,
             effect: FermetureSession,
             applies_to: Some(BuildRange {
@@ -158,10 +173,10 @@ pub fn catalog() -> Vec<Tweak> {
             id: "recall_snapshots",
             name: "Recall : enregistrement des captures",
             category: IaEtAssistants,
-            risk: Sur,
-            description: "Désactive par stratégie l'enregistrement des captures d'écran Windows Recall sur les PC Copilot+ (Windows 11 24H2+). Le composant n'est pas désinstallé afin de rester 100 % réversible.",
-            impact: "Bloque l'enregistrement des instantanés Recall. Sans effet sur les PC non Copilot+, réversible à tout moment via Restauration.",
-            mco_note: Some("Point MCO : blocage par stratégie uniquement (le composant Recall reste présent mais inactif) pour garantir la réversibilité sans casser les mises à jour Windows."),
+            risk: Modere,
+            description: "Désactive par stratégie l'enregistrement des captures d'écran Windows Recall sur les PC Copilot+ (Windows 11 24H2+). Le composant reste installé.",
+            impact: "Bloque l'enregistrement des captures et supprime celles déjà enregistrées. La restauration rétablit le réglage, pas les captures. Sans effet sur les PC non Copilot+.",
+            mco_note: Some("Point MCO : blocage par stratégie uniquement : le composant Recall reste installé mais inactif, sans casser les mises à jour Windows."),
             effect: FermetureSession,
             applies_to: Some(BuildRange {
                 min: Some(26100),
@@ -305,6 +320,23 @@ pub fn catalog() -> Vec<Tweak> {
             )]),
         },
         Tweak {
+            id: "feedback_policy",
+            name: "Notifications de demande d'avis (toute la machine)",
+            category: RapportsEtRetours,
+            risk: Sur,
+            description: "Stratégie Windows qui masque les demandes d'avis, quel que soit le compte.",
+            impact: "Bloque par stratégie les demandes d'avis de Windows pour tous les comptes de ce PC.",
+            mco_note: None,
+            effect: Immediat,
+            applies_to: None,
+            action: reg(vec![dword(
+                Hklm,
+                r"SOFTWARE\Policies\Microsoft\Windows\DataCollection",
+                "DoNotShowFeedbackNotifications",
+                1,
+            )]),
+        },
+        Tweak {
             id: "feedback_tasks",
             name: "Tâches de retour d'expérience (SIUF / DmClient)",
             category: RapportsEtRetours,
@@ -380,11 +412,11 @@ pub fn catalog() -> Vec<Tweak> {
         },
         Tweak {
             id: "activity_history",
-            name: "Historique d'activité (Timeline)",
+            name: "Historique d'activité",
             category: ViePriveeUsage,
             risk: Sur,
-            description: "Collecte et téléverse l'historique de vos activités pour la fonction Timeline.",
-            impact: "L'historique n'est plus collecté ni téléversé. La Timeline cesse de se remplir.",
+            description: "Collecte et téléverse l'historique de vos activités.",
+            impact: "Empêche Windows de publier et de téléverser l'historique de vos activités. L'ancienne vue Timeline a été retirée par Microsoft.",
             mco_note: None,
             effect: Immediat,
             applies_to: None,
@@ -463,6 +495,14 @@ pub fn catalog() -> Vec<Tweak> {
             }]),
         },
     ]
+}
+
+/// Avertissement a afficher avant application quand Windows supprime des donnees
+/// que la restauration ne peut pas recuperer.
+pub fn data_loss_warning(tweak_id: &str) -> Option<&'static str> {
+    (tweak_id == "recall_snapshots").then_some(
+        "Recall : les captures déjà enregistrées seront supprimées par Windows. Ni Quietus ni la restauration ne pourront les récupérer.",
+    )
 }
 
 /// Tous les chemins de taches planifiees du catalogue, pour une requete groupee.
@@ -572,9 +612,9 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_has_22_unique_tweaks_and_native_services() {
+    fn catalog_has_24_unique_tweaks_and_native_services() {
         let items = catalog();
-        assert_eq!(items.len(), 22);
+        assert_eq!(items.len(), 24);
         let mut seen = HashSet::new();
         for t in &items {
             assert!(!t.id.trim().is_empty(), "id vide");
@@ -597,7 +637,7 @@ mod tests {
         // Verification des 7 nouveaux reglages Win11 23H2-25H2 et de leur liste blanche.
         let expected_new = [
             ("copilot_policy", Category::IaEtAssistants, Risk::Sur),
-            ("recall_snapshots", Category::IaEtAssistants, Risk::Sur),
+            ("recall_snapshots", Category::IaEtAssistants, Risk::Modere),
             ("click_to_do", Category::IaEtAssistants, Risk::Sur),
             ("widgets", Category::RechercheEtWidgets, Risk::Sur),
             ("start_web_search", Category::RechercheEtWidgets, Risk::Sur),
@@ -641,6 +681,64 @@ mod tests {
             "TaskbarDa",
             &items
         ));
+    }
+
+    #[test]
+    fn recall_warns_about_data_loss_and_never_promises_reversibility() {
+        let cat = catalog();
+        let recall = cat.iter().find(|t| t.id == "recall_snapshots").unwrap();
+        assert_eq!(recall.risk, Risk::Modere);
+        assert!(data_loss_warning(recall.id).is_some());
+        for text in [
+            recall.description,
+            recall.impact,
+            recall.mco_note.unwrap_or(""),
+        ] {
+            assert!(!text.contains("réversib"), "promesse trompeuse : {text}");
+        }
+        assert_eq!(
+            cat.iter()
+                .filter(|t| data_loss_warning(t.id).is_some())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn compatibility_and_feedback_settings_cover_recent_windows_mechanisms() {
+        let cat = catalog();
+        assert!(is_known_task_path(
+            r"\Microsoft\Windows\Application Experience\MareBackup",
+            &cat
+        ));
+        assert!(is_known_registry_op(
+            Hive::Hklm,
+            r"SOFTWARE\Policies\Microsoft\Windows\DataCollection",
+            "DoNotShowFeedbackNotifications",
+            &cat
+        ));
+    }
+
+    #[test]
+    fn additions_are_separate_settings_so_a_060_backup_restores_everything() {
+        let cat = catalog();
+        let find = |id: &str| cat.iter().find(|t| t.id == id).unwrap();
+        // Contenu fige de la 0.6.0 : y ajouter une operation casserait le retour a l'origine.
+        assert!(
+            matches!(&find("feedback_frequency").action, Action::Registry(ops)
+            if ops.len() == 1 && ops[0].name == "NumberOfSIUFInPeriod")
+        );
+        assert!(
+            matches!(&find("appraiser_tasks").action, Action::ScheduledTasks(p)
+            if p.len() == 4 && !p.iter().any(|t| t.ends_with("MareBackup")))
+        );
+        assert!(!find("feedback_policy").is_user_scoped());
+        // Aucun reglage du catalogue ne melange valeurs utilisateur et machine.
+        for t in &cat {
+            if let Action::Registry(ops) = &t.action {
+                assert!(ops.iter().all(|op| op.hive == ops[0].hive), "{}", t.id);
+            }
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use crate::catalog;
 use crate::model::{Action, Hive, RegData, Tweak, TweakState, WindowsInfo};
-use crate::ports::{Ports, RegistryStore, ServiceStatus, TaskStatus};
+use crate::ports::{Ports, ProfileMatch, RegistryStore, ServiceStatus, TaskStatus};
 use std::collections::HashMap;
 
 const CURRENT_VERSION_SUBKEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
@@ -37,16 +37,29 @@ pub fn detect_windows_info(reg: &dyn RegistryStore) -> WindowsInfo {
 
 /// Evalue l'etat de tous les reglages du catalogue en tenant compte de la build
 /// Windows detectee et en chargeant les taches planifiees en un seul appel groupe.
-pub fn detect_all(ports: &Ports, tweaks: &[Tweak], build: Option<u32>) -> Vec<TweakState> {
+pub fn detect_all(
+    ports: &Ports,
+    tweaks: &[Tweak],
+    build: Option<u32>,
+    profile: ProfileMatch,
+) -> Vec<TweakState> {
     let task_paths = catalog::all_task_paths(tweaks);
     let task_states = if task_paths.is_empty() {
         HashMap::new()
     } else {
         ports.tasks.statuses(&task_paths).unwrap_or_default()
     };
+    let user_settings_allowed = profile.allows_user_settings();
     tweaks
         .iter()
-        .map(|t| detect_one(ports, t, &task_states, build))
+        .map(|t| {
+            if t.is_applicable(build) && t.is_user_scoped() && !user_settings_allowed {
+                // La valeur lue serait celle du mauvais profil : ne pas l'afficher.
+                TweakState::ProfileBlocked
+            } else {
+                detect_one(ports, t, &task_states, build)
+            }
+        })
         .collect()
 }
 
@@ -250,8 +263,8 @@ mod tests {
             TweakState::NotApplicable
         );
 
-        // Builds 26100 (24H2) et 26200 (25H2) : copilot NotApplicable, recall/click_to_do applicables
-        for build in [26100, 26200] {
+        // Builds 26100 (24H2), 26200 (25H2) et 26300 (26H2) : copilot NotApplicable, recall/click_to_do applicables
+        for build in [26100, 26200, 26300] {
             assert_eq!(
                 detect_one(&fake.ports(), copilot, &empty, Some(build)),
                 TweakState::NotApplicable
@@ -337,6 +350,31 @@ mod tests {
             detect_one(&fake.ports(), tweak, &empty, Some(26100)),
             TweakState::Unknown
         );
+    }
+
+    #[test]
+    fn security_detect_all_never_reports_values_read_from_another_profile() {
+        let cat = catalog::catalog();
+        for profile in [ProfileMatch::Different, ProfileMatch::Unknown] {
+            let fake = FakePorts::new();
+            // Valeur deja posee dans le mauvais profil : ne doit pas etre lue comme "desactive".
+            fake.reg.set(
+                Hive::Hkcu,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo",
+                "Enabled",
+                RegData::Dword(0),
+            );
+            let states = detect_all(&fake.ports(), &cat, Some(26300), profile);
+            for (tweak, state) in cat.iter().zip(states) {
+                let expected_blocked = tweak.is_user_scoped() && tweak.is_applicable(Some(26300));
+                assert_eq!(
+                    state == TweakState::ProfileBlocked,
+                    expected_blocked,
+                    "{} : {state:?}",
+                    tweak.id
+                );
+            }
+        }
     }
 
     #[test]
