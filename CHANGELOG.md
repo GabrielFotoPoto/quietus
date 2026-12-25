@@ -4,9 +4,7 @@ Toutes les modifications notables de **Quietus** sont documentees dans ce fichie
 
 ## [Unreleased]
 
-## [0.7.0-rc1] - 2026-12-24
-
-> Pre-version (release candidate) destinee aux tests reels avant la publication finale `0.7.0`.
+## [0.7.0] - 2026-12-25
 
 ### Fiabilite sur Windows 11 24H2 a 26H2
 - **Profil utilisateur verifie avant tout reglage `HKCU`** : quand Quietus s'execute sous un autre compte que le bureau ouvert (protection administrateur de Windows 11, elevation avec un autre compte) ou que la verification echoue, les reglages propres a l'utilisateur sont marques `bloque (profil)` et refuses a l'application comme a la restauration. Les reglages machine restent disponibles. Les comptes sont compares en memoire : aucun identifiant n'est affiche, enregistre ni transmis.
